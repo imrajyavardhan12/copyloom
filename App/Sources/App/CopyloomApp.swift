@@ -41,9 +41,13 @@ struct CopyloomApp: App {
         }
       }
 
-      if model.automaticPasteEnabled {
+      switch model.postEventAccess {
+      case .granted:
         Label("Automatic Paste Enabled", systemImage: "checkmark.circle")
-      } else {
+      case .grantedSinceLaunch:
+        // A process keeps the grant it started with (PostEventAccess).
+        Label("Reopen Copyloom to Finish Enabling Paste", systemImage: "arrow.clockwise.circle")
+      case .notGranted:
         Button("Enable Automatic Paste…") {
           model.requestAutomaticPastePermission()
         }

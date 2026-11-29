@@ -66,10 +66,9 @@ final class QuickPastePanelController {
   }
 
   var isVisible: Bool { panel.isVisible }
-  var hasPostEventAccess: Bool { pasteCoordinator.hasPostEventAccess }
 
   @discardableResult
-  func requestPostEventAccess() -> Bool {
+  func requestPostEventAccess() -> PasteCoordinator.AccessRequestOutcome {
     pasteCoordinator.requestPostEventAccess()
   }
 
@@ -188,5 +187,6 @@ private final class QuickPastePanel: NSPanel {
 
 extension OSLog {
   fileprivate static let quickPaste = OSLog(
-    subsystem: "io.github.imrajyavardhan12.copyloom", category: "QuickPaste")
+    subsystem: Bundle.main.bundleIdentifier ?? "io.github.imrajyavardhan12.copyloom",
+    category: "QuickPaste")
 }

@@ -44,13 +44,13 @@ References: [NSPasteboard](https://developer.apple.com/documentation/appkit/nspa
 
 ### Accessibility / Post Events
 
-Automatic paste writes the selected representations, reactivates the retained target, and posts Command-V. Check `CGPreflightPostEventAccess()` (and where necessary `AXIsProcessTrusted`) before the action. Request access through `CGRequestPostEventAccess()` only after an explanation.
+Automatic paste writes the selected representations, reactivates the retained target, and posts Command-V. Check `PostEventAccess` before the action. `CGPreflightPostEventAccess()` alone keeps the answer the process started with (Apple DTS on the Developer Forums; Chromium measured it still true after the switch is turned off), and so does `IOHIDCheckAccess`. The switch in System Settings grants Accessibility trust, which `AXIsProcessTrustedWithOptions(nil)` reads live, so both are read: trusted now but not at launch means a grant made since launch, which takes effect when Copyloom is reopened; not trusted now, after trust was seen in this process, means it was switched off, whatever the launch answer (measured on macOS 27.2, `docs/validation/m2-auto-paste.md`). Until trust has been seen, a launch grant without it stands, since only macOS 27 was measured and a system can grant posting on its own (`AutomaticPasteAccess`). Request access through `CGRequestPostEventAccess()` only after an explanation; it adds the app to the list on the first request, but its answer is the launch one too, so the live state decides whether to open System Settings.
 
 Paste Next (Paste Queue, [ADR 0007](decisions/0007-paste-queue.md)) uses the same grant: it posts Command-V into the app that is already frontmost, without reactivating anything. Before posting it reads the modifier state with `CGEventSource.flagsState(.combinedSessionState)` to wait for the shortcut keys to be released; that reads the current modifier flags only and is not expected to need Input Monitoring (owner live check Q2 records whether any prompt appears).
 
 Accessibility is not required for clipboard capture, search, OCR, preview, copy-only, a registered hotkey, or ordinary app-local keyboard navigation. Denial must not make the app useless.
 
-References: [`CGPreflightPostEventAccess`](https://developer.apple.com/documentation/coregraphics/cgpreflightposteventaccess%28%29), [`CGRequestPostEventAccess`](https://developer.apple.com/documentation/coregraphics/cgrequestposteventaccess%28%29).
+References: [`CGPreflightPostEventAccess`](https://developer.apple.com/documentation/coregraphics/cgpreflightposteventaccess%28%29), [Developer Forums 720840](https://developer.apple.com/forums/thread/720840) and [727984](https://developer.apple.com/forums/thread/727984), [Chromium's measurement](https://chromium.googlesource.com/chromium/src/+/7474294381a3b199f2ecc66ed892c1e48ee1f970), [`CGRequestPostEventAccess`](https://developer.apple.com/documentation/coregraphics/cgrequestposteventaccess%28%29).
 
 ### Input Monitoring
 

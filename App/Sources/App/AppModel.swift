@@ -15,7 +15,8 @@ final class AppModel {
   private(set) var captureEnabled: Bool
   private(set) var capturePaused: Bool
   private(set) var clipCount = 0
-  private(set) var automaticPasteEnabled = false
+  private(set) var postEventAccess = PostEventAccess.notGranted
+  var automaticPasteEnabled: Bool { postEventAccess == .granted }
   private(set) var statusText: String
   private(set) var lastEventText: String?
   private(set) var retentionDays: Int = CaptureSettings.defaultRetentionDays
@@ -33,6 +34,10 @@ final class AppModel {
   @ObservationIgnored private var libraryHotKey: GlobalHotKey?
   @ObservationIgnored private var pasteNextHotKey: GlobalHotKey?
   @ObservationIgnored private var ocrTask: Task<Void, Never>?
+  @ObservationIgnored private var permissionWatch: Task<Void, Never>?
+  @ObservationIgnored private var menuTrackingObserver: (any NSObjectProtocol)?
+  /// Numbers each permission read, so one that finishes late can't replace a newer answer.
+  @ObservationIgnored private var accessReadCount = 0
   private(set) var libraryModel: LibraryModel?
   /// Session-only Paste Queue (ADR 0007); nil when storage is unavailable.
   private(set) var pasteQueue: PasteQueueModel?
@@ -98,7 +103,16 @@ final class AppModel {
         }
       )
       self.quickPasteController = quickPasteController
-      automaticPasteEnabled = quickPasteController.hasPostEventAccess
+      postEventAccess = PostEventAccess.current()
+      // Opening a menu reads the grant again, so the status menu shows it
+      // switched on or off in System Settings without a relaunch: the read
+      // finishes after the menu is drawn, so by its next opening at the latest.
+      // Any menu of the app triggers it; only a change re-renders.
+      menuTrackingObserver = NotificationCenter.default.addObserver(
+        forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.refreshPermissionStatus() }
+      }
       // Transform results saved as clips pass the same text gate as a real
       // copy: size ceiling, sensitive detector, then kind classification.
       let outputGate = TextOutputGate()
@@ -330,16 +344,59 @@ final class AppModel {
   }
 
   func refreshPermissionStatus() {
-    automaticPasteEnabled = quickPasteController?.hasPostEventAccess ?? false
+    Task { @MainActor [weak self] in await self?.readPostEventAccess() }
+  }
+
+  /// Reads the grant and shows it, unless a read started later has already
+  /// answered; returns what is shown.
+  @discardableResult
+  private func readPostEventAccess() async -> PostEventAccess {
+    accessReadCount &+= 1
+    let read = accessReadCount
+    let access = await PostEventAccess.read()
+    // Set only on a change: every set re-renders the menu, and this runs as it opens.
+    if read == accessReadCount, access != postEventAccess {
+      postEventAccess = access
+    }
+    return postEventAccess
+  }
+
+  /// macOS says nothing when Accessibility is switched, so while the person
+  /// is likely to be in System Settings this reads the grant once a second,
+  /// for up to five minutes, until it changes, and says so when it is granted.
+  private func watchForPostEventAccess() {
+    permissionWatch?.cancel()
+    // The setup message, replaced when the grant arrives unless something
+    // else has been reported since.
+    let setupMessage = lastEventText
+    let start = postEventAccess
+    permissionWatch = Task { @MainActor [weak self] in
+      for _ in 0..<300 {
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, let self else { return }
+        let access = await readPostEventAccess()
+        guard !Task.isCancelled else { return }
+        if access != start {
+          if access != .notGranted, lastEventText == setupMessage {
+            lastEventText =
+              access == .granted
+              ? "Automatic paste is enabled."
+              : "Quit and reopen Copyloom to finish enabling automatic paste."
+          }
+          return
+        }
+      }
+    }
   }
 
   func openAccessibilitySettings() {
-    refreshPermissionStatus()
-    if let url = URL(
-      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-    ) {
-      NSWorkspace.shared.open(url)
+    // The watch follows changes from the grant as it is now, not as shown.
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await readPostEventAccess()
+      watchForPostEventAccess()
     }
+    PasteCoordinator.openAccessibilitySettings()
   }
 
   struct RunningAppCandidate: Identifiable, Hashable {
@@ -394,7 +451,7 @@ final class AppModel {
   }
 
   func toggleQuickPaste() {
-    automaticPasteEnabled = quickPasteController?.hasPostEventAccess ?? false
+    refreshPermissionStatus()
     quickPasteController?.toggle(
       targetApplication: NSWorkspace.shared.frontmostApplication
     )
@@ -413,7 +470,10 @@ final class AppModel {
     Task { @MainActor [weak self] in
       if fromMenu { try? await Task.sleep(for: .milliseconds(200)) }
       let outcome = await pasteQueue.pasteNext()
-      guard let self, let message = Self.statusText(for: outcome) else { return }
+      guard let self else { return }
+      // A fresh read: the shown state can be older than the delivery's.
+      let access = await readPostEventAccess()
+      guard let message = Self.statusText(for: outcome, access: access) else { return }
       lastEventText = message
       if case .delivered = outcome { refreshClipCount() }
     }
@@ -425,7 +485,9 @@ final class AppModel {
   }
 
   /// Status lines name the kind and counts, never clip content.
-  static func statusText(for outcome: PasteNextOutcome) -> String? {
+  static func statusText(
+    for outcome: PasteNextOutcome, access: PostEventAccess = .notGranted
+  ) -> String? {
     func clips(_ count: Int) -> String { count == 1 ? "1 clip" : "\(count) clips" }
     func skippedNote(_ skipped: Int) -> String {
       skipped == 0 ? "" : " Skipped \(clips(skipped)) deleted since queueing."
@@ -453,7 +515,7 @@ final class AppModel {
         return "Pasted queued \(kind.label).\(left)\(skippedNote(skipped))"
       case .copied:
         return
-          "Copied queued \(kind.label); press ⌘V to paste. Enable Automatic Paste to paste directly.\(left)\(skippedNote(skipped))"
+          "Copied queued \(kind.label); press ⌘V to paste. \(access == .grantedSinceLaunch ? "Reopen Copyloom" : "Enable Automatic Paste") to paste directly.\(left)\(skippedNote(skipped))"
       case .unavailable, .refused:
         return nil
       }
@@ -467,7 +529,9 @@ final class AppModel {
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(500))
       guard let self else { return }
-      automaticPasteEnabled = quickPasteController?.requestPostEventAccess() ?? false
+      let outcome = quickPasteController?.requestPostEventAccess()
+      await readPostEventAccess()
+      if outcome == .pendingInSettings { watchForPostEventAccess() }
     }
   }
 
@@ -484,6 +548,12 @@ final class AppModel {
   func shutdown() {
     ocrTask?.cancel()
     ocrTask = nil
+    permissionWatch?.cancel()
+    permissionWatch = nil
+    if let menuTrackingObserver {
+      NotificationCenter.default.removeObserver(menuTrackingObserver)
+    }
+    menuTrackingObserver = nil
     monitor?.stop()
     quickPasteController?.hide()
     libraryWindowController?.hide()

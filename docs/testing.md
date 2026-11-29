@@ -27,6 +27,8 @@ Repository tests use a temporary on-disk database and public methods. Raw SQL is
 
 Search ordering past the relevance-ranking limit is tested by opening the database with a small `relevanceRankingLimit` (`AppDatabase.open(at:relevanceRankingLimit:)`); the app keeps `AppDatabase.defaultRelevanceRankingLimit`.
 
+Whether automatic paste is allowed is decided by `AutomaticPasteAccess(trustedNow:grantedAtLaunch:trustSeen:)` in `QuickPasteFeature`, a pure mapping tested directly; the app feeds it `AXIsProcessTrustedWithOptions` and `CGPreflightPostEventAccess`, which only a live switch exercises (`docs/validation/m2-auto-paste.md`).
+
 ### `AppDatabase`
 
 Verify that fresh migration and reopening succeed, required SQLite/FTS5 capabilities are reported, and open/corruption errors are surfaced without replacing the file. Schema-version and FTS rebuild checks are valid storage-contract tests.

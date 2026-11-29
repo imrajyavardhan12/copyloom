@@ -1,8 +1,10 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import ClipDomain
 import CoreGraphics
 import QuickPasteFeature
+import os
 
 @MainActor
 final class PasteCoordinator: ClipDelivering {
@@ -28,10 +30,6 @@ final class PasteCoordinator: ClipDelivering {
     self.imageLoader = imageLoader
   }
 
-  var hasPostEventAccess: Bool {
-    CGPreflightPostEventAccess()
-  }
-
   func prepare(targetApplication: NSRunningApplication?) {
     guard targetApplication?.bundleIdentifier != Bundle.main.bundleIdentifier else {
       self.targetApplication = nil
@@ -43,6 +41,9 @@ final class PasteCoordinator: ClipDelivering {
   func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {
     let preparedTarget = targetApplication
     defer { targetApplication = nil }
+    // One permission read for the whole delivery, made while the clip is copied.
+    async let readAccess: PostEventAccess =
+      mode == .copyOnly ? .notGranted : await PostEventAccess.read()
     if clip.kind == .image {
       // Plain-text mode has no distinct meaning for images; both deliver bytes.
       guard let image = await imageLoader(clip.id) else {
@@ -63,7 +64,15 @@ final class PasteCoordinator: ClipDelivering {
       onStatus("Copied; the original application is no longer available.")
       return
     }
-    guard hasPostEventAccess else {
+    let access = await readAccess
+    switch access {
+    case .granted:
+      break
+    case .grantedSinceLaunch:
+      onBeforePaste()
+      onStatus("Copied. Quit and reopen Copyloom to finish enabling automatic paste.")
+      return
+    case .notGranted:
       onBeforePaste()
       onStatus("Copied. Enable Automatic Paste from the Copyloom menu.")
       return
@@ -90,20 +99,33 @@ final class PasteCoordinator: ClipDelivering {
       onStatus("Copied; focus changed before automatic paste.")
       return
     }
-    guard CGPreflightPostEventAccess() else {
-      onStatus("Copied; Accessibility permission is no longer available.")
-      return
-    }
 
     try PasteKeystroke.postCommandV()
     onStatus(mode == .plainText ? "Pasted as plain text." : "Pasted into the original application.")
   }
 
+  /// What came of asking for Accessibility.
+  enum AccessRequestOutcome {
+    case granted
+    /// The person chose to open System Settings, where the grant may come later.
+    case pendingInSettings
+    /// The person chose to copy only.
+    case declined
+    /// Switched on since Copyloom started; it pastes once reopened.
+    case needsReopen
+  }
+
   @discardableResult
-  func requestPostEventAccess() -> Bool {
-    guard !hasPostEventAccess else {
+  func requestPostEventAccess() -> AccessRequestOutcome {
+    switch PostEventAccess.current() {
+    case .granted:
       onStatus("Automatic paste is enabled.")
-      return true
+      return .granted
+    case .grantedSinceLaunch:
+      onStatus("Quit and reopen Copyloom to finish enabling automatic paste.")
+      return .needsReopen
+    case .notGranted:
+      break
     }
 
     let alert = NSAlert()
@@ -118,16 +140,34 @@ final class PasteCoordinator: ClipDelivering {
     alert.addButton(withTitle: "Copy Only")
     guard alert.runModal() == .alertFirstButtonReturn else {
       onStatus("Automatic paste remains disabled; copy-only still works.")
-      return false
+      return .declined
     }
 
-    let granted = CGRequestPostEventAccess()
-    onStatus(
-      granted
-        ? "Automatic paste is enabled."
-        : "Enable Copyloom in System Settings → Privacy & Security → Accessibility."
-    )
-    return granted
+    // Adds Copyloom to the list on its first request, with macOS's own prompt.
+    // Its answer is the one the process started with (`PostEventAccess`), so
+    // the live state decides whether the list still needs opening.
+    _ = CGRequestPostEventAccess()
+    if PostEventAccess.current() == .granted {
+      onStatus("Automatic paste is enabled.")
+      return .granted
+    }
+    Self.openAccessibilitySettings()
+    // The name System Settings lists: a Debug build is "Copyloom Debug" (ADR 0008).
+    let name =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+      ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Copyloom"
+    onStatus("Switch on \(name) under Accessibility in System Settings.")
+    return .pendingInSettings
+  }
+
+  /// The Accessibility list in System Settings (on macOS 27 it is under
+  /// Device Control and Data Access).
+  static func openAccessibilitySettings() {
+    if let url = URL(
+      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+    {
+      NSWorkspace.shared.open(url)
+    }
   }
 
   private func waitUntilFrontmost(_ target: NSRunningApplication) async -> Bool {
@@ -142,8 +182,33 @@ final class PasteCoordinator: ClipDelivering {
   }
 }
 
+typealias PostEventAccess = AutomaticPasteAccess
+
+/// Reads both answers macOS gives (see `AutomaticPasteAccess`).
+extension AutomaticPasteAccess {
+  /// Whether this process has seen Accessibility trust.
+  private nonisolated static let trustSeen = OSAllocatedUnfairLock(initialState: false)
+
+  /// Asks the permission service, which can block briefly while the setting
+  /// changes: on the main actor only at launch and when the person asks for
+  /// access; elsewhere `read()` does it off the main actor.
+  nonisolated static func current() -> AutomaticPasteAccess {
+    let trustedNow = AXIsProcessTrustedWithOptions(nil)
+    let seen = trustSeen.withLock { seen in
+      if trustedNow { seen = true }
+      return seen
+    }
+    return AutomaticPasteAccess(
+      trustedNow: trustedNow, grantedAtLaunch: CGPreflightPostEventAccess(), trustSeen: seen)
+  }
+
+  nonisolated static func read() async -> AutomaticPasteAccess {
+    await Task.detached { current() }.value
+  }
+}
+
 /// Posts one synthetic Command-V. Shared by Quick Paste and the Paste Queue;
-/// callers check Accessibility (`CGPreflightPostEventAccess`) first.
+/// callers check `PostEventAccess` first.
 enum PasteKeystroke {
   static func postCommandV() throws {
     guard let source = CGEventSource(stateID: .combinedSessionState),

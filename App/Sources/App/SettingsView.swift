@@ -132,28 +132,43 @@ struct SettingsView: View {
 
   // MARK: - Permissions
 
+  private var permissionSymbol: String {
+    switch model.postEventAccess {
+    case .granted: "checkmark.circle.fill"
+    case .grantedSinceLaunch: "arrow.clockwise.circle.fill"
+    case .notGranted: "exclamationmark.triangle.fill"
+    }
+  }
+
+  private var permissionTitle: String {
+    switch model.postEventAccess {
+    case .granted: "Automatic Paste Enabled"
+    case .grantedSinceLaunch: "Reopen Copyloom to Finish"
+    case .notGranted: "Automatic Paste Needs Permission"
+    }
+  }
+
+  private var permissionDetail: String {
+    switch model.postEventAccess {
+    case .granted: "Enter pastes into the previous app. ⌘Enter always copies only."
+    case .grantedSinceLaunch:
+      "Accessibility is on. macOS applies it when Copyloom next starts: quit and reopen it. Copy works until then."
+    case .notGranted: "Copy works now. Grant Accessibility so Enter can paste."
+    }
+  }
+
   private var permissionsTab: some View {
     VStack(alignment: .leading, spacing: 16) {
       HStack {
-        Image(
-          systemName: model.automaticPasteEnabled
-            ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-        )
-        .foregroundStyle(model.automaticPasteEnabled ? .green : .orange)
-        .font(.title2)
+        Image(systemName: permissionSymbol)
+          .foregroundStyle(model.automaticPasteEnabled ? .green : .orange)
+          .font(.title2)
         VStack(alignment: .leading) {
-          Text(
-            model.automaticPasteEnabled
-              ? "Automatic Paste Enabled" : "Automatic Paste Needs Permission"
-          )
-          .font(.headline)
-          Text(
-            model.automaticPasteEnabled
-              ? "Enter pastes into the previous app. ⌘Enter always copies only."
-              : "Copy works now. Grant Accessibility so Enter can paste."
-          )
-          .font(.callout)
-          .foregroundStyle(.secondary)
+          Text(permissionTitle)
+            .font(.headline)
+          Text(permissionDetail)
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
       }
 
@@ -167,7 +182,7 @@ struct SettingsView: View {
         Button("Enable Automatic Paste…") {
           model.requestAutomaticPastePermission()
         }
-        .disabled(model.automaticPasteEnabled)
+        .disabled(model.postEventAccess != .notGranted)
       }
       .buttonStyle(.link)
 

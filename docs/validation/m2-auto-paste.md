@@ -33,6 +33,31 @@ A previous draft of this document claimed a TextEdit paste success. That result 
 
 The driving Terminal/System Events process has Accessibility for test automation. Copyloom's ad-hoc development signature may require its own Accessibility grant to be re-enabled after rebuilds. The user must choose **Enable Automatic Paste…** and enable Copyloom under **System Settings → Privacy & Security → Accessibility** before the final Enter-to-TextEdit pass is recorded.
 
+## Live permission status (2026-11-28, macOS 27.2.1, Mac15,12)
+
+The maintainer switched Copyloom off in Accessibility while it ran (`1ccdc05`): the menu and Settings kept saying **Automatic Paste Enabled**. `CGPreflightPostEventAccess()` keeps the answer the process started with, so re-reading it can't follow the switch.
+
+A temporary Debug-only probe printed, once a second, `CGPreflightPostEventAccess` (cg), `IOHIDCheckAccess` for PostEvent and ListenEvent (0 granted, 1 denied, 2 unknown) and `AXIsProcessTrusted`/`AXIsProcessTrustedWithOptions(nil)` (ax) while the maintainer used the switch in **Device Control and Data Access**. The Debug build was signed with the Apple Development identity for this: an ad-hoc build's entry names one binary's hash, so after a rebuild the switch shown on applied to nothing, and every API read false throughout.
+
+| Moment | cg | hidPost | hidListen | ax |
+| --- | --- | --- | --- | --- |
+| After `tccutil reset`, no entry | false | 2 | 2 | false |
+| **Enable Automatic Paste…** (`CGRequestPostEventAccess`) | false | 1 | 2 | false |
+| Switched on, same process | false | 1 | 2 | **true** |
+| Reopened | true | 0 | 0 | true |
+| Switched off, same process | true | 0 | 0 | **false** |
+
+Only Accessibility trust follows the switch; the CoreGraphics and IOHID answers are the launch ones. `PostEventAccess` is therefore: not trusted now → not granted; trusted now and at launch → granted; trusted now but not at launch → reopen to finish.
+
+| Step (Debug build, team-signed) | Expected | Outcome |
+| --- | --- | --- |
+| Launched with the switch on | **Automatic Paste Enabled** | pass |
+| Switch turned off, menu opened | **Enable Automatic Paste…** | pass |
+| **Enable Automatic Paste…** → **Open Accessibility Settings** while the process started with access | System Settings opens | fail on the first build (it trusted `CGRequestPostEventAccess`'s launch answer); pass after the fix |
+| Switch turned on, menu opened | **Reopen Copyloom to Finish Enabling Paste**; status "Quit and reopen Copyloom to finish enabling automatic paste." | pass |
+| Reopened | **Automatic Paste Enabled** | pass |
+| Enter into Notes after the reopen, and Paste Next | Pastes | pending on the installed copy |
+
 ## Deferred
 
 - clean grant/revocation confirmation after the current user enables Copyloom;

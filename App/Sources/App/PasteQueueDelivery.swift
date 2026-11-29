@@ -38,6 +38,8 @@ final class PasteQueueDelivery: PasteQueueDelivering {
     // Wait for ⌃⌥ to come up before writing anything. A ⌘V posted while they
     // are down can reach the app combined with them, and a held shortcut
     // auto-repeats: each repeat would otherwise deliver another item.
+    // Read first, so the release check stays the last wait before ⌘V.
+    let canPaste = await PostEventAccess.read() == .granted
     guard await waitForModifierRelease() else { return .refused(.keysHeld) }
 
     if clip.kind == .image {
@@ -48,7 +50,7 @@ final class PasteQueueDelivery: PasteQueueDelivering {
       try copier.copy(clip)
     }
 
-    guard CGPreflightPostEventAccess() else { return .copied }
+    guard canPaste else { return .copied }
     try PasteKeystroke.postCommandV()
     return .pasted
   }

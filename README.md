@@ -67,7 +67,7 @@ The menu bar uses a compact clipboard icon with the accessibility label **Copylo
 
 If the item is still missing, rerun `./scripts/run.sh`. Maintainers with Accessibility access for Terminal can run `./scripts/check-menu-bar.sh` for a direct status-item diagnostic.
 
-After capturing synthetic text, press `⌃⌘V`, type a query, and use ↑/↓. Enter pastes into the retained previous app when Accessibility is granted; ⌘Enter always copies only. Before testing Enter, choose **Enable Automatic Paste…** from the Copyloom menu and enable **Copyloom Debug**, the Debug build's name there, in **System Settings → Privacy & Security → Accessibility**.
+After capturing synthetic text, press `⌃⌘V`, type a query, and use ↑/↓. Enter pastes into the retained previous app when Accessibility is granted; ⌘Enter always copies only. Before testing Enter, choose **Enable Automatic Paste…** from the Copyloom menu, then switch on **Copyloom Debug** (the installed copy is **Copyloom**) in **System Settings → Privacy & Security → Accessibility**; on macOS 27 that list is under **Device Control and Data Access**. The app appears in the list only after that menu item has asked for access, so look for it after choosing it, not before. macOS applies the switch to a running app only when it next starts, so within a second or two the menu says **Reopen Copyloom to Finish Enabling Paste**; quit and reopen it (System Settings offers to) and it shows **Automatic Paste Enabled**.
 
 Debug builds are ad-hoc signed, so macOS may require Accessibility to be enabled again after rebuilding the app. Copy-only behavior remains available without it.
 

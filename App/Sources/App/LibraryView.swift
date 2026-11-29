@@ -1237,7 +1237,8 @@ extension UTType {
 
 extension OSLog {
   fileprivate nonisolated static let libraryDrop = OSLog(
-    subsystem: "io.github.imrajyavardhan12.copyloom", category: "LibraryDrop")
+    subsystem: Bundle.main.bundleIdentifier ?? "io.github.imrajyavardhan12.copyloom",
+    category: "LibraryDrop")
 }
 
 extension Notification.Name {

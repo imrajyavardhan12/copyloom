@@ -274,5 +274,6 @@ extension ClipSummary {
 
 extension OSLog {
   fileprivate static let quickPaste = OSLog(
-    subsystem: "io.github.imrajyavardhan12.copyloom", category: "QuickPaste")
+    subsystem: Bundle.main.bundleIdentifier ?? "io.github.imrajyavardhan12.copyloom",
+    category: "QuickPaste")
 }
