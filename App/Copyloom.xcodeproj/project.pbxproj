@@ -32,6 +32,8 @@
 		A200000000000000000000FE /* LibraryImportFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A300000000000000000000FE /* LibraryImportFlow.swift */; };
 		A20000000000000000000100 /* GlassSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000100 /* GlassSurface.swift */; };
 		A200000000000000000000FF /* PasteQueueDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A300000000000000000000FF /* PasteQueueDelivery.swift */; };
+		A20000000000000000000101 /* SystemLoginItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000101 /* SystemLoginItem.swift */; };
+		A20000000000000000000102 /* LoginItemFeature in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000007 /* LoginItemFeature */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -56,6 +58,7 @@
 		A300000000000000000000FE /* LibraryImportFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryImportFlow.swift; sourceTree = "<group>"; };
 		A30000000000000000000100 /* GlassSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassSurface.swift; sourceTree = "<group>"; };
 		A300000000000000000000FF /* PasteQueueDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteQueueDelivery.swift; sourceTree = "<group>"; };
+		A30000000000000000000101 /* SystemLoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemLoginItem.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -69,6 +72,7 @@
 				A2000000000000000000000A /* QuickPasteFeature in Frameworks */,
 				A2000000000000000000000D /* LibraryFeature in Frameworks */,
 				A20000000000000000000011 /* ClipTransforms in Frameworks */,
+				A20000000000000000000102 /* LoginItemFeature in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -113,6 +117,7 @@
 				A300000000000000000000FE /* LibraryImportFlow.swift */,
 				A30000000000000000000100 /* GlassSurface.swift */,
 				A300000000000000000000FF /* PasteQueueDelivery.swift */,
+				A30000000000000000000101 /* SystemLoginItem.swift */,
 				A3000000000000000000000A /* SettingsView.swift */,
 			);
 			path = App;
@@ -156,6 +161,7 @@
 				A90000000000000000000003 /* ClipDomain */,
 				A90000000000000000000004 /* QuickPasteFeature */,
 				A90000000000000000000006 /* ClipTransforms */,
+				A90000000000000000000007 /* LoginItemFeature */,
 			);
 			productName = Copyloom;
 			productReference = A30000000000000000000003 /* Copyloom.app */;
@@ -230,6 +236,7 @@
 				A200000000000000000000FE /* LibraryImportFlow.swift in Sources */,
 				A20000000000000000000100 /* GlassSurface.swift in Sources */,
 				A200000000000000000000FF /* PasteQueueDelivery.swift in Sources */,
+				A20000000000000000000101 /* SystemLoginItem.swift in Sources */,
 				A2000000000000000000000C /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -471,6 +478,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A80000000000000000000001 /* XCLocalSwiftPackageReference "../Packages/CopyloomKit" */;
 			productName = ClipTransforms;
+		};
+		A90000000000000000000007 /* LoginItemFeature */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A80000000000000000000001 /* XCLocalSwiftPackageReference "../Packages/CopyloomKit" */;
+			productName = LoginItemFeature;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

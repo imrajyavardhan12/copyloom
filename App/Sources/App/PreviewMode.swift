@@ -313,8 +313,11 @@
 
       // Settings.
       await render(
-        SettingsView(model: model), size: CGSize(width: 520, height: 520),
+        SettingsView(model: model, tab: .ignoredApps), size: CGSize(width: 520, height: 520),
         name: "settings-\(scheme)", appearance: appearance, in: directory)
+      await render(
+        SettingsView(model: model), size: CGSize(width: 520, height: 520),
+        name: "settings-general-\(scheme)", appearance: appearance, in: directory)
     }
 
     /// Inspect the compiled bundle, not generator output: a missing catalog or

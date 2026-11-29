@@ -6,6 +6,7 @@ import ClipStore
 import ClipboardCapture
 import Foundation
 import LibraryFeature
+import LoginItemFeature
 import Observation
 import QuickPasteFeature
 
@@ -22,6 +23,11 @@ final class AppModel {
   private(set) var retentionDays: Int = CaptureSettings.defaultRetentionDays
   private(set) var ignoredAppCount = 0
   private(set) var ignoredBundleIdentifiers: [String] = []
+  /// Settings → General → "Open Copyloom at login"; off until the user turns it on.
+  /// Made on first use: reading the status asks the system's login-item
+  /// service, which a launch that never opens Settings shouldn't wait for.
+  @ObservationIgnored private(set) lazy var openAtLogin = OpenAtLoginModel(
+    service: SystemLoginItem.forThisBuild())
 
   @ObservationIgnored private let settingsStore: CaptureSettingsStore
   @ObservationIgnored private var settings: CaptureSettings

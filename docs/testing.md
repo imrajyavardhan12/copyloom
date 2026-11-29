@@ -29,6 +29,8 @@ Search ordering past the relevance-ranking limit is tested by opening the databa
 
 Whether automatic paste is allowed is decided by `AutomaticPasteAccess(trustedNow:grantedAtLaunch:trustSeen:)` in `QuickPasteFeature`, a pure mapping tested directly; the app feeds it `AXIsProcessTrustedWithOptions` and `CGPreflightPostEventAccess`, which only a live switch exercises (`docs/validation/m2-auto-paste.md`).
 
+Open at Login is `OpenAtLoginModel` in `LoginItemFeature`, tested with a fake `LoginItemService`: the state macOS reports, turning it on and off, failures, and a refresh after a change in System Settings. The app passes `SMAppService.mainApp` (nil in Debug builds); the real login item is checked by hand (`docs/validation/open-at-login.md`).
+
 ### `AppDatabase`
 
 Verify that fresh migration and reopening succeed, required SQLite/FTS5 capabilities are reported, and open/corruption errors are surfaced without replacing the file. Schema-version and FTS rebuild checks are valid storage-contract tests.

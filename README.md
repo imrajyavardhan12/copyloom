@@ -38,6 +38,7 @@ Copyloom is an open-source, native macOS clipboard workspace built to become a p
 - Library transforms: JSON, case/whitespace, URL, Base64 and color conversions with preview, copy, and a privacy-gated save as a new clip;
 - verified-format library export/import with current privacy gates and idempotent merge;
 - session-only Paste Queue: add with `⇧↵`, then use `⌃⌥V` to paste the next clip;
+- opt-in Open at Login (Settings → General) for the installed copy;
 - Apache-2.0 project license.
 
 See [ROADMAP.md](ROADMAP.md) for what is and is not implemented.
@@ -71,7 +72,7 @@ After capturing synthetic text, press `⌃⌘V`, type a query, and use ↑/↓. 
 
 Debug builds are ad-hoc signed, so macOS may require Accessibility to be enabled again after rebuilding the app. Copy-only behavior remains available without it.
 
-To use Copyloom every day while developing it, `./scripts/install.sh` checks and builds the last commit and installs it as `~/Applications/Copyloom.app`. With one Apple Development identity in the keychain (free, no paid membership) the copy keeps the same signature across installs, so the Accessibility grant survives them; otherwise it is ad-hoc signed.
+To use Copyloom every day while developing it, `./scripts/install.sh` checks and builds the last commit and installs it as `~/Applications/Copyloom.app`. With one Apple Development identity in the keychain (free, no paid membership) the copy keeps the same signature across installs, so the Accessibility grant survives them; otherwise it is ad-hoc signed. To have it come back after a restart, turn on **Settings → General → Open Copyloom at login**; Debug builds don't offer it, since they'd start beside the installed copy.
 
 Text clips are captured as plain text only, so a separate plain-paste shortcut would have no visible effect. It will be exposed when rich-text/HTML/RTF representations are implemented.
 

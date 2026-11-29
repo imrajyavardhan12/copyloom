@@ -21,7 +21,7 @@ The core history and copy-back experience must degrade gracefully. No permission
 | Monitor screenshot folder | User-selected read access + security-scoped bookmark in sandbox; Files & Folders behavior may apply | User explicitly enables and selects a folder | Clipboard screenshots still work; no folder monitoring |
 | Capture screen pixels | **Screen & System Audio Recording** | Not in v1; only if a future explicit capture feature is enabled | Import/copy an existing image |
 | Notifications/reminders | Notifications authorization | When first reminder is created | In-app reminder state only |
-| Start at login | `SMAppService`; user-visible Login Items setting | When user enables Launch at Login | Manual launch |
+| Start at login | `SMAppService.mainApp`; listed in System Settings → General → Login Items, where the user can also switch it off | When the user turns on Settings → General → **Open Copyloom at login** (off by default; installed copy only, not Debug builds) | Manual launch |
 | Control apps with AppleScript/Apple Events | **Automation**, `NSAppleEventsUsageDescription`, entitlement(s) | Not planned for v1 | Use focus activation + CGEvent path |
 | Read broad protected storage | Full Disk Access | **Never for current scope** | User selects the specific folder/file |
 | iCloud sync | iCloud/CloudKit entitlements and signed container | Only when future sync is enabled | Fully local operation |

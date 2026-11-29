@@ -1,21 +1,121 @@
 import AppKit
+import LoginItemFeature
 import SwiftUI
 
 struct SettingsView: View {
+  enum Tab: Hashable {
+    case general, ignoredApps, history, permissions
+  }
+
   @Bindable var model: AppModel
+  @State private var tab: Tab
   @State private var newBundleID = ""
   @State private var showingAppPicker = false
+  /// The switch's own position. It follows the model, and is set back to
+  /// macOS's answer after every click, so a change that fails springs back:
+  /// a Binding computed from the model alone can't, since the model hasn't
+  /// changed. Synced when the General tab appears, so building the Settings
+  /// scene never reads the login item.
+  @State private var opensAtLoginSwitch = false
+
+  init(model: AppModel, tab: Tab = .general) {
+    self.model = model
+    _tab = State(initialValue: tab)
+  }
 
   var body: some View {
-    TabView {
+    TabView(selection: $tab) {
+      generalTab
+        .tabItem { Label("General", systemImage: "gearshape") }
+        .tag(Tab.general)
       ignoredAppsTab
         .tabItem { Label("Ignored Apps", systemImage: "eye.slash") }
+        .tag(Tab.ignoredApps)
       historyTab
         .tabItem { Label("History", systemImage: "clock") }
+        .tag(Tab.history)
       permissionsTab
         .tabItem { Label("Permissions", systemImage: "lock.shield") }
+        .tag(Tab.permissions)
     }
     .frame(width: 520, height: 420)
+  }
+
+  // MARK: - General
+
+  private var openAtLogin: OpenAtLoginModel { model.openAtLogin }
+
+  private var openAtLoginDetail: String {
+    switch openAtLogin.state {
+    case .on:
+      "Copyloom starts in the menu bar when you log in. It is also listed in System Settings → General → Login Items."
+    case .needsApproval:
+      "Copyloom isn’t allowed to open at login. Allow it in System Settings → General → Login Items."
+    case .off: "Copyloom starts only when you open it."
+    case .unavailable:
+      "Only the installed copy opens at login. A Debug build would start beside it, and both would claim the same shortcuts."
+    }
+  }
+
+  private var openAtLoginFailure: String? {
+    switch openAtLogin.failure {
+    case .couldNotTurnOn:
+      "macOS didn’t add the login item. Try again, or check System Settings → General → Login Items."
+    case .couldNotTurnOff:
+      "macOS didn’t remove the login item. Try again, or switch it off in System Settings → General → Login Items."
+    case nil: nil
+    }
+  }
+
+  private var generalTab: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Startup")
+          .font(.headline)
+        Toggle("Open Copyloom at login", isOn: $opensAtLoginSwitch)
+          .disabled(openAtLogin.state == .unavailable)
+          .onChange(of: opensAtLoginSwitch) { _, wanted in
+            guard wanted != openAtLogin.opensAtLogin else { return }
+            openAtLogin.setOpensAtLogin(wanted)
+            opensAtLoginSwitch = openAtLogin.opensAtLogin
+            // Only the user can allow it, in System Settings.
+            if wanted, openAtLogin.state == .needsApproval {
+              SystemLoginItem.openLoginItemsSettings()
+            }
+          }
+          .onChange(of: openAtLogin.opensAtLogin, initial: true) { _, now in
+            opensAtLoginSwitch = now
+          }
+        Text(openAtLoginDetail)
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        if openAtLogin.state == .needsApproval {
+          Button("Open Login Items Settings") {
+            SystemLoginItem.openLoginItemsSettings()
+          }
+          .buttonStyle(.link)
+        }
+        if let failure = openAtLoginFailure {
+          Label(failure, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout)
+            .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+
+      Spacer()
+    }
+    .padding(20)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .onAppear {
+      openAtLogin.refresh()
+    }
+    // The user may change it in System Settings and come back.
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
+    { _ in
+      openAtLogin.refresh()
+    }
   }
 
   // MARK: - Ignored apps
