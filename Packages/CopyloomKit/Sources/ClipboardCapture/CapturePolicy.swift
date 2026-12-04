@@ -7,7 +7,6 @@ public struct CaptureConfiguration: Equatable, Sendable {
   public var ignoredBundleIdentifiers: Set<String>
   public var maximumTextBytes: Int
   public var maximumImageBytes: Int
-  public var maximumImagePixels: Int
   public var imagePreflightTimeoutSeconds: Double
 
   public init(
@@ -16,7 +15,6 @@ public struct CaptureConfiguration: Equatable, Sendable {
     ignoredBundleIdentifiers: Set<String> = [],
     maximumTextBytes: Int = 5 * 1_024 * 1_024,
     maximumImageBytes: Int = 25 * 1_024 * 1_024,
-    maximumImagePixels: Int = 40_000_000,
     imagePreflightTimeoutSeconds: Double = 10
   ) {
     self.isEnabled = isEnabled
@@ -24,7 +22,6 @@ public struct CaptureConfiguration: Equatable, Sendable {
     self.ignoredBundleIdentifiers = Set(ignoredBundleIdentifiers.map { $0.lowercased() })
     self.maximumTextBytes = maximumTextBytes
     self.maximumImageBytes = maximumImageBytes
-    self.maximumImagePixels = maximumImagePixels
     self.imagePreflightTimeoutSeconds = imagePreflightTimeoutSeconds
   }
 }

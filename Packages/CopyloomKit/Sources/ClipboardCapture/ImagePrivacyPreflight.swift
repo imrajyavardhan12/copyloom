@@ -1,13 +1,15 @@
 import ClipDomain
 import Foundation
 
-/// Judgment on one image snapshot. The gate judges *content* (sensitive or
-/// not); resource ceilings (bytes, pixels, time) stay the service's job.
+/// Judgment on one image snapshot.
 public enum ImagePreflightVerdict: Equatable, Sendable {
   case allow(width: Int, height: Int)
   case skip(CaptureSkipReason)
 }
 
+/// Judges one image before it is stored. An implementation that allows an
+/// image owns its pixel limit, checked before decoding; the gate around it
+/// owns the byte limit and the timeout.
 public protocol ImagePrivacyPreflight: Sendable {
   func inspect(data: Data, uti: String) async -> ImagePreflightVerdict
 }

@@ -70,6 +70,26 @@ struct VisionImagePreflightTests {
     #expect(await recognizer.calls == 0)
   }
 
+  @Test("refuses an image over the pixel limit before OCR sees it")
+  func refusesOversizedBeforeOCR() async throws {
+    // OCR would call this image sensitive; the size check must come first.
+    let keyText = "-----BEGIN " + "PRIVATE KEY-----"
+    let preflight = VisionImagePreflight(
+      recognizer: StubRecognizer(.strings([keyText])), maximumPixels: 4 * 4 - 1)
+    let data = try #require(makeBlankPNG(width: 4, height: 4))
+
+    #expect(await preflight.inspect(data: data, uti: "public.png") == .skip(.tooLarge))
+  }
+
+  @Test("screens every frame, since every frame is stored and exported")
+  func screensEveryFrame() async throws {
+    let keyText = "-----BEGIN " + "PRIVATE KEY-----"
+    let preflight = VisionImagePreflight(recognizer: StubRecognizer(.perCall([[], [keyText]])))
+    let data = try #require(makeBlankPNG(width: 4, height: 4, type: "public.tiff", frames: 2))
+
+    #expect(await preflight.inspect(data: data, uti: "public.tiff") == .skip(.sensitiveContent))
+  }
+
   @Test("fails closed when recognition throws")
   func failsClosedOnRecognizerError() async {
     let preflight = VisionImagePreflight(recognizer: StubRecognizer(.failure))
@@ -105,8 +125,11 @@ struct VisionImagePreflightTests {
 }
 
 /// Renders a solid-white PNG with no text. Deterministic, asset-free, and
-/// large enough for Vision's minimum-dimension requirement.
-private func makeBlankPNG(width: Int, height: Int) -> Data? {
+/// large enough for Vision's minimum-dimension requirement. `type` and
+/// `frames` make other formats and multi-frame images.
+private func makeBlankPNG(
+  width: Int, height: Int, type: String = "public.png", frames: Int = 1
+) -> Data? {
   guard
     let context = CGContext(
       data: nil,
@@ -124,11 +147,11 @@ private func makeBlankPNG(width: Int, height: Int) -> Data? {
   let data = NSMutableData()
   guard
     let destination = CGImageDestinationCreateWithData(
-      data as CFMutableData, "public.png" as CFString, 1, nil)
+      data as CFMutableData, type as CFString, frames, nil)
   else {
     return nil
   }
-  CGImageDestinationAddImage(destination, image, nil)
+  for _ in 0..<frames { CGImageDestinationAddImage(destination, image, nil) }
   guard CGImageDestinationFinalize(destination) else { return nil }
   return data as Data
 }
@@ -136,6 +159,8 @@ private func makeBlankPNG(width: Int, height: Int) -> Data? {
 private actor StubRecognizer: VisionTextRecognizing {
   enum Behavior {
     case strings([String])
+    /// One answer per call, in order.
+    case perCall([[String]])
     case failure
   }
 
@@ -155,6 +180,8 @@ private actor StubRecognizer: VisionTextRecognizing {
     switch behavior {
     case .strings(let strings):
       return strings
+    case .perCall(let answers):
+      return calls <= answers.count ? answers[calls - 1] : []
     case .failure:
       throw StubError.boom
     }

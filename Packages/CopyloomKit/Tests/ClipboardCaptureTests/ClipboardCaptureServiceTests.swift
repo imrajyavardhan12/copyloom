@@ -364,28 +364,6 @@ struct ClipboardCaptureServiceTests {
     #expect(await repository.savedImages().isEmpty)
   }
 
-  @Test("rejects images beyond the pixel cap")
-  func rejectsOversizePixels() async throws {
-    let pasteboard = FakePasteboard()
-    let repository = RepositorySpy()
-    let gate = StubPreflight(.allow(width: 100_000, height: 100_000))
-    let service = ClipboardCaptureService(
-      pasteboard: pasteboard,
-      repository: repository,
-      configuration: .init(isEnabled: true),
-      imagePreflight: gate
-    )
-    pasteboard.metadataValue = PasteboardMetadata(
-      changeCount: 1,
-      typeIdentifiers: [PasteboardTypeIdentifier.png]
-    )
-    pasteboard.changeCount = 1
-    pasteboard.image = (Data([0x89, 0x50]), PasteboardTypeIdentifier.png)
-
-    #expect(await service.pollOnce() == .skipped(.tooLarge))
-    #expect(await repository.savedImages().isEmpty)
-  }
-
   @Test("times out a stalled privacy gate")
   func timesOutSlowGate() async throws {
     let pasteboard = FakePasteboard()

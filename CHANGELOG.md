@@ -70,6 +70,8 @@ All notable changes to Copyloom will be documented here. The format follows [Kee
 
 ### Fixed
 
+- The image privacy gate decoded and ran OCR on an image before checking its pixel count, and screened only the first frame of a multi-frame image (such as a multi-page TIFF) while storing and exporting every frame. It now checks the pixel count of all frames from the headers before decoding anything, and screens every frame. A Vision request that was cancelled or didn't finish now refuses the image instead of reading as "no text".
+- The image preflight timeout couldn't return while Vision was still working; the timeout now stops the scan.
 - ⌘1–9 in Quick Paste on a row that doesn't exist (⌘7 with three results) pasted the selected clip; it now does nothing.
 - Pinning or favoriting a clip in the Library while the list changed (a search, a delete) could crash or update the wrong row; it now finds the clip again by ID once the change is saved. Quick Paste no longer writes back the row as it was before the save, which could undo another change to it, and no longer moves the selection to the toggled clip.
 - Importing an archive whose manifest carried huge "skipped at export" counts could crash Copyloom; the unused total is gone.

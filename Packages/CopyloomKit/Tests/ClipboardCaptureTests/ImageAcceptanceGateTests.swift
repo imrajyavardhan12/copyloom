@@ -24,12 +24,9 @@ private actor CountingPreflight: ImagePrivacyPreflight {
 @Suite("Image acceptance gate")
 struct ImageAcceptanceGateTests {
   private func gate(
-    _ preflight: any ImagePrivacyPreflight, bytes: Int = 100, pixels: Int = 1_000,
-    timeout: Double = 5
+    _ preflight: any ImagePrivacyPreflight, bytes: Int = 100, timeout: Double = 5
   ) -> ImageAcceptanceGate {
-    ImageAcceptanceGate(
-      preflight: preflight, maximumBytes: bytes, maximumPixels: pixels,
-      timeoutSeconds: timeout)
+    ImageAcceptanceGate(preflight: preflight, maximumBytes: bytes, timeoutSeconds: timeout)
   }
 
   @Test("an image within every ceiling is allowed with the decoded dimensions")
@@ -46,20 +43,6 @@ struct ImageAcceptanceGateTests {
       data: Data(repeating: 1, count: 101), uti: "public.png")
     #expect(verdict == .skip(.tooLarge))
     #expect(await preflight.calls == 0)
-  }
-
-  @Test("too many pixels is refused even if the preflight allowed it")
-  func pixelCeiling() async {
-    let verdict = await gate(CountingPreflight(.allow(width: 100, height: 11))).evaluate(
-      data: Data([1]), uti: "public.png")
-    #expect(verdict == .skip(.tooLarge))
-  }
-
-  @Test("a degenerate size is refused")
-  func zeroSize() async {
-    let verdict = await gate(CountingPreflight(.allow(width: 0, height: 5))).evaluate(
-      data: Data([1]), uti: "public.png")
-    #expect(verdict == .skip(.tooLarge))
   }
 
   @Test("the preflight's own refusal passes through")
