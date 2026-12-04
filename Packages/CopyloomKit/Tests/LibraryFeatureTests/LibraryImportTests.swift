@@ -7,11 +7,11 @@ import Testing
 private let plan = LibraryImportSummary(
   clipsInArchive: 12, clipsAdded: 9, clipsAlreadyPresent: 3, imagesQueuedForOCR: 2,
   rejectedByPrivacy: 1, rejectedInvalid: 0, collectionsAdded: 1, queriesAdded: 1,
-  queriesSkipped: 0, retentionAtRisk: 4, unlistedFiles: 0, skippedAtExport: 2)
+  queriesSkipped: 0, retentionAtRisk: 4, unlistedFiles: 0)
 private let result = LibraryImportSummary(
   clipsInArchive: 12, clipsAdded: 9, clipsAlreadyPresent: 3, imagesQueuedForOCR: 2,
   rejectedByPrivacy: 1, rejectedInvalid: 0, collectionsAdded: 1, queriesAdded: 1,
-  queriesSkipped: 0, retentionAtRisk: 4, unlistedFiles: 0, skippedAtExport: 2)
+  queriesSkipped: 0, retentionAtRisk: 4, unlistedFiles: 0)
 
 private let namedFailureMessages: [(LibraryImportFailure, String)] = [
   (.notAnArchive, "That folder is not a Copyloom export."),

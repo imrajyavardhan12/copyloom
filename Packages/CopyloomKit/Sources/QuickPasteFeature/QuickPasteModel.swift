@@ -109,6 +109,14 @@ public final class QuickPasteModel {
     selectedIndex = index
   }
 
+  /// Selects and delivers the row at `index` (⌘1–9, double-click); a row
+  /// that doesn't exist does nothing.
+  public func activate(index: Int) async {
+    guard !isDelivering, items.indices.contains(index) else { return }
+    selectedIndex = index
+    await activateSelected()
+  }
+
   public func activateSelected(mode: ClipDeliveryMode = .primary) async {
     guard let selectedClip, !isDelivering else { return }
     isDelivering = true
@@ -140,11 +148,10 @@ public final class QuickPasteModel {
     let newValue = !selectedClip.isPinned
     do {
       try await repository.setPinned(id: selectedClip.id, isPinned: newValue)
-      guard let currentIndex = items.firstIndex(where: { $0.id == selectedClip.id }) else {
-        return
+      // Found again by ID: the list can change while the write is in flight.
+      if let index = items.firstIndex(where: { $0.id == selectedClip.id }) {
+        items[index].isPinned = newValue
       }
-      items[currentIndex] = selectedClip.withPinned(newValue)
-      selectedIndex = currentIndex
       errorMessage = nil
     } catch {
       errorMessage = "Unable to update the pin"
@@ -156,11 +163,9 @@ public final class QuickPasteModel {
     let newValue = !selectedClip.isFavorite
     do {
       try await repository.setFavorite(id: selectedClip.id, isFavorite: newValue)
-      guard let currentIndex = items.firstIndex(where: { $0.id == selectedClip.id }) else {
-        return
+      if let index = items.firstIndex(where: { $0.id == selectedClip.id }) {
+        items[index].isFavorite = newValue
       }
-      items[currentIndex] = selectedClip.withFavorited(newValue)
-      selectedIndex = currentIndex
       errorMessage = nil
     } catch {
       errorMessage = "Unable to update the favorite"
@@ -235,40 +240,6 @@ public final class QuickPasteModel {
     }
     guard generation == requestGeneration else { return }
     isLoading = false
-  }
-}
-
-extension ClipSummary {
-  fileprivate func withPinned(_ isPinned: Bool) -> ClipSummary {
-    ClipSummary(
-      id: id,
-      kind: kind,
-      text: text,
-      createdAt: createdAt,
-      lastSeenAt: lastSeenAt,
-      copyCount: copyCount,
-      useCount: useCount,
-      lastUsedAt: lastUsedAt,
-      isPinned: isPinned,
-      isFavorite: isFavorite,
-      source: source
-    )
-  }
-
-  fileprivate func withFavorited(_ isFavorite: Bool) -> ClipSummary {
-    ClipSummary(
-      id: id,
-      kind: kind,
-      text: text,
-      createdAt: createdAt,
-      lastSeenAt: lastSeenAt,
-      copyCount: copyCount,
-      useCount: useCount,
-      lastUsedAt: lastUsedAt,
-      isPinned: isPinned,
-      isFavorite: isFavorite,
-      source: source
-    )
   }
 }
 

@@ -132,15 +132,13 @@ public struct LibraryImportSummary: Equatable, Sendable {
   /// Imported clips that the next retention cleanup would delete.
   public let retentionAtRisk: Int
   public let unlistedFiles: Int
-  /// Clips the exporting app left out (sensitive, withheld images, ...).
-  public let skippedAtExport: Int
   /// The history window `retentionAtRisk` was measured against.
   public let retentionDays: Int?
 
   public init(
     clipsInArchive: Int, clipsAdded: Int, clipsAlreadyPresent: Int, imagesQueuedForOCR: Int,
     rejectedByPrivacy: Int, rejectedInvalid: Int, collectionsAdded: Int, queriesAdded: Int,
-    queriesSkipped: Int, retentionAtRisk: Int, unlistedFiles: Int, skippedAtExport: Int,
+    queriesSkipped: Int, retentionAtRisk: Int, unlistedFiles: Int,
     retentionDays: Int? = nil
   ) {
     self.retentionDays = retentionDays
@@ -155,7 +153,6 @@ public struct LibraryImportSummary: Equatable, Sendable {
     self.queriesSkipped = queriesSkipped
     self.retentionAtRisk = retentionAtRisk
     self.unlistedFiles = unlistedFiles
-    self.skippedAtExport = skippedAtExport
   }
 
   public var rejectedTotal: Int { rejectedByPrivacy + rejectedInvalid }
@@ -510,7 +507,8 @@ public final class LibraryModel {
     let newValue = !items[index].isFavorite
     do {
       try await repository.setFavorite(id: id, isFavorite: newValue)
-      items[index] = items[index].withFavorite(newValue)
+      // Found again by ID: the list can change while the write is in flight.
+      if let index = items.firstIndex(where: { $0.id == id }) { items[index].isFavorite = newValue }
       errorMessage = nil
     } catch {
       errorMessage = "Unable to update the favorite"
@@ -522,7 +520,7 @@ public final class LibraryModel {
     let newValue = !items[index].isPinned
     do {
       try await repository.setPinned(id: id, isPinned: newValue)
-      items[index] = items[index].withPinned(newValue)
+      if let index = items.firstIndex(where: { $0.id == id }) { items[index].isPinned = newValue }
       errorMessage = nil
     } catch {
       errorMessage = "Unable to update the pin"
@@ -910,24 +908,4 @@ private struct TransformSession {
   let clipID: UUID
   var preview: TransformPreview?
   var message: String?
-}
-
-extension ClipSummary {
-  fileprivate func withPinned(_ isPinned: Bool) -> ClipSummary {
-    ClipSummary(
-      id: id, kind: kind, text: text, createdAt: createdAt,
-      lastSeenAt: lastSeenAt, copyCount: copyCount, useCount: useCount,
-      lastUsedAt: lastUsedAt, isPinned: isPinned, isFavorite: isFavorite,
-      source: source
-    )
-  }
-
-  fileprivate func withFavorite(_ isFavorite: Bool) -> ClipSummary {
-    ClipSummary(
-      id: id, kind: kind, text: text, createdAt: createdAt,
-      lastSeenAt: lastSeenAt, copyCount: copyCount, useCount: useCount,
-      lastUsedAt: lastUsedAt, isPinned: isPinned, isFavorite: isFavorite,
-      source: source
-    )
-  }
 }

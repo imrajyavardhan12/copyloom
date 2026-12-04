@@ -60,6 +60,21 @@ struct QuickPasteModelTests {
     #expect(dismissed)
   }
 
+  @Test("⌘1–9 on a row that doesn't exist delivers nothing")
+  func activatesOnlyExistingRows() async throws {
+    let second = fixture("second")
+    let delivery = QuickPasteDeliverySpy()
+    let model = QuickPasteModel(
+      repository: QuickPasteRepositorySpy(clips: [fixture("first"), second]), delivery: delivery)
+
+    await model.loadRecent()
+    await model.activate(index: 6)
+    #expect(delivery.deliveredClip == nil)
+
+    await model.activate(index: 1)
+    #expect(delivery.deliveredClip?.id == second.id)
+  }
+
   @Test("forwards an explicit copy-only delivery mode")
   func copiesWithoutPasting() async throws {
     let clip = fixture("copy only")

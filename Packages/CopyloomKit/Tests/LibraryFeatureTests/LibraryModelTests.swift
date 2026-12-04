@@ -86,6 +86,26 @@ struct LibraryModelTests {
     #expect(model.items.first?.isFavorite == false)
   }
 
+  @Test("a favorite saved while the list changes updates that clip, not a stale row")
+  func favoriteAfterListChange() async throws {
+    let first = summary(kind: .text, isFavorite: false)
+    let second = summary(kind: .text, isFavorite: false)
+    let repository = LibraryRepositorySpy(results: [first, second])
+    let model = LibraryModel(repository: repository)
+    await model.refresh()
+    let gate = Gate()
+    await repository.suspendFavorite(gate: gate)
+
+    let toggling = Task { await model.toggleFavorite(id: second.id) }
+    while await repository.favoriteMutations().isEmpty { await Task.yield() }
+    await model.delete(id: first.id)
+    await gate.open()
+    await toggling.value
+
+    #expect(model.items.map(\.id) == [second.id])
+    #expect(model.items.first?.isFavorite == true)
+  }
+
   @Test("pin toggle and delete maintain selection")
   func pinsAndDeletes() async throws {
     let first = summary(kind: .text, isPinned: false)
@@ -678,6 +698,7 @@ private actor LibraryRepositorySpy: ClipRepository {
   private var ocrReadsFail = false
   private var savedTexts: [AcceptedTextClip] = []
   private var failSaves = false
+  private var favoriteGate: Gate?
 
   init(results: [ClipSummary], presetQueries: [SavedQuery] = []) {
     self.results = results
@@ -743,7 +764,13 @@ private actor LibraryRepositorySpy: ClipRepository {
 
   func setFavorite(id: UUID, isFavorite: Bool) async throws {
     favorites.append((id, isFavorite))
+    if let gate = favoriteGate {
+      favoriteGate = nil
+      await gate.wait()
+    }
   }
+
+  func suspendFavorite(gate: Gate) { favoriteGate = gate }
 
   func deleteExpired(before cutoff: Date) async throws -> Int { 0 }
 

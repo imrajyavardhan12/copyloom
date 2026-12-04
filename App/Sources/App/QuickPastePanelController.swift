@@ -126,8 +126,7 @@ final class QuickPastePanelController {
       let number = Int(characters),
       (1...9).contains(number)
     {
-      model.select(index: number - 1)
-      Task { await model.activateSelected() }
+      Task { await model.activate(index: number - 1) }
       return true
     }
 

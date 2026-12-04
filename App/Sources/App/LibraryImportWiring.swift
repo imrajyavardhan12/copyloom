@@ -102,7 +102,6 @@ nonisolated enum LibraryImportWiring {
   static func summary(_ result: ImportSummary, retentionDays: Int?) -> LibraryImportSummary {
     let privacy =
       result.rejections.count(.refusedByPrivacyGate) + result.rejections.count(.refusedImage)
-    let skipped = result.skippedAtExport
     return LibraryImportSummary(
       clipsInArchive: result.clipsInArchive,
       clipsAdded: result.clipsAdded + result.clipsAddedWithNewUUID,
@@ -115,7 +114,6 @@ nonisolated enum LibraryImportWiring {
       queriesSkipped: result.library.queriesSkippedVersion,
       retentionAtRisk: result.retentionAtRisk,
       unlistedFiles: result.unlistedFiles,
-      skippedAtExport: skipped.sensitive + skipped.quarantinedImage + skipped.missingAttachment,
       retentionDays: retentionDays)
   }
 

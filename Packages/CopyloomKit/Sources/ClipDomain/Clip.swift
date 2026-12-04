@@ -62,8 +62,8 @@ public struct ClipSummary: Equatable, Identifiable, Sendable {
   public let copyCount: Int
   public let useCount: Int
   public let lastUsedAt: Date?
-  public let isPinned: Bool
-  public let isFavorite: Bool
+  public var isPinned: Bool
+  public var isFavorite: Bool
   public let source: ClipSource?
 
   public init(

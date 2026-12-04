@@ -104,8 +104,7 @@ struct QuickPasteView: View {
                 model.select(index: index)
               }
               .onTapGesture(count: 2) {
-                model.select(index: index)
-                Task { await model.activateSelected() }
+                Task { await model.activate(index: index) }
               }
             }
           }
