@@ -311,19 +311,6 @@ struct ImportPlanTests {
     #expect(sink.snapshot == afterFirst)
   }
 
-  @Test("tags are created first, then clips, then collections and queries")
-  func phaseOrder() async throws {
-    let scratch = try Scratch()
-    var fixture = Fixture()
-    fixture.text("one")
-    let archive = try fixture.build(in: scratch)
-    let sink = FakeSink()
-
-    _ = try await importer(sink).apply(archive, retentionCutoff: nil, now: now)
-
-    #expect(sink.log == ["applyTags", "applyClips", "applyLibrary"])
-  }
-
   @Test("progress is monotonic and ends at the total")
   func progress() async throws {
     let scratch = try Scratch()

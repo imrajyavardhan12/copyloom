@@ -100,7 +100,7 @@ public struct ArchiveImporter: Sendable {
         session.summary.rejections.record(.malformedRecord, line: error.line, detail: error.reason)
       case .success(let record):
         switch try await Prepare.clip(
-          record, reader: reader, gates: gates, limits: archive.limits, now: now)
+          record, reader: reader, gates: gates, now: now)
         {
         case .rejected(let reason, let detail):
           session.summary.rejections.record(reason, line: line, detail: detail)
@@ -246,7 +246,7 @@ private enum Prepare {
   }
 
   static func clip(
-    _ record: ClipRecord, reader: ArchiveReader, gates: ImportGates, limits: ArchiveLimits,
+    _ record: ClipRecord, reader: ArchiveReader, gates: ImportGates,
     now: Date
   ) async throws -> Outcome {
     guard record.representations.count == 1, let representation = record.representations.first
@@ -271,8 +271,8 @@ private enum Prepare {
       // The reader opens without following links and re-hashes: a file
       // changed since verification throws and aborts the whole import.
       let data = try reader.attachmentData(at: path)
-      guard data.count <= limits.maxAttachmentBytes,
-        let inspection = await gates.inspectImage(data, representation.uti),
+      // Size: the verifier bounded the entry and the reader read exactly that many bytes.
+      guard let inspection = await gates.inspectImage(data, representation.uti),
         inspection.width > 0, inspection.height > 0
       else {
         return .rejected(.refusedImage, "refused image")

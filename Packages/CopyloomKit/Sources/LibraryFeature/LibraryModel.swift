@@ -743,13 +743,6 @@ public final class LibraryModel {
     await repository.image(for: id)
   }
 
-  /// Quarantine state for one clip: nil means no OCR job (non-images, or
-  /// jobs shed on delete). The inspector renders `.withheld` as the
-  /// quarantine banner; `.pending` as an indexing note.
-  public func ocrStatus(for id: UUID) async -> OCRJobStatus? {
-    try? await repository.ocrJob(for: id)?.status
-  }
-
   public func setInspectorPresented(_ presented: Bool) {
     guard presented != isInspectorPresented else { return }
     isInspectorPresented = presented

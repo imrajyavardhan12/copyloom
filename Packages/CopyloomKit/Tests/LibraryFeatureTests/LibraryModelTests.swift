@@ -240,17 +240,6 @@ struct LibraryModelTests {
     #expect(await model.tags(for: clip.id).map(\.normalized).sorted() == ["b", "c"])
   }
 
-  @Test("quarantine state passes through to the inspector")
-  func ocrStatusPassthrough() async throws {
-    let clip = summary(kind: .image)
-    let repository = LibraryRepositorySpy(results: [clip])
-    let model = LibraryModel(repository: repository)
-    await repository.seedOCR(id: clip.id, status: .withheld)
-
-    #expect(await model.ocrStatus(for: clip.id) == .withheld)
-    #expect(await model.ocrStatus(for: UUID()) == nil)
-  }
-
   @Test(
     "a visible inspector follows pending OCR to its terminal state without reselection",
     arguments: [OCRJobStatus.indexed, .withheld])

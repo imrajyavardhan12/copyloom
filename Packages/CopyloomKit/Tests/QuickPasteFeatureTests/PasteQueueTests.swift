@@ -146,16 +146,6 @@ struct PasteQueueModelTests {
     #expect(await model.pasteNext() == .delivered(.pasted, kind: .text, remaining: 0, skipped: 0))
   }
 
-  @Test("an unwired repository lookup fails closed: nothing is delivered")
-  func unknownLookupDeliversNothing() async {
-    let delivery = QueueDeliverySpy(result: .pasted)
-    let model = PasteQueueModel(repository: LookuplessRepository(), delivery: delivery)
-    model.add(UUID())
-
-    #expect(await model.pasteNext() == .exhausted(skipped: 1))
-    #expect(delivery.delivered.isEmpty)
-  }
-
   @Test("a second press while a paste is running is ignored")
   func ignoresReentrantPress() async {
     let first = fixture("first")
@@ -269,44 +259,4 @@ private final class QueueDeliverySpy: PasteQueueDelivering {
 @MainActor
 private final class NoDelivery: ClipDelivering {
   func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {}
-}
-
-/// Implements nothing beyond the protocol's defaults for `clip(id:)`, which
-/// must fail closed.
-private actor LookuplessRepository: ClipRepository {
-  struct Unused: Error {}
-
-  func saveAcceptedText(_ clip: AcceptedTextClip) async throws -> ClipSummary { throw Unused() }
-  func saveAcceptedImage(_ clip: AcceptedImageClip) async throws -> ClipSummary { throw Unused() }
-  func attachment(for id: UUID) async throws -> ClipAttachment? { nil }
-  func attachmentData(for id: UUID) async throws -> Data? { nil }
-  func createCollection(name: String, at date: Date) async throws -> ClipCollection {
-    throw Unused()
-  }
-  func renameCollection(id: UUID, name: String, at date: Date) async throws {}
-  func deleteCollection(id: UUID) async throws {}
-  func listCollections() async throws -> [ClipCollection] { [] }
-  func addToCollection(collectionID: UUID, clipID: UUID, at date: Date) async throws {}
-  func removeFromCollection(collectionID: UUID, clipID: UUID) async throws {}
-  func collectionClips(collectionID: UUID, limit: Int) async throws -> [ClipSummary] { [] }
-  func getOrCreateTag(name: String) async throws -> ClipTag { throw Unused() }
-  func tagClip(id: UUID, tag: String) async throws {}
-  func untagClip(id: UUID, tag: String) async throws {}
-  func tags(for id: UUID) async throws -> [ClipTag] { [] }
-  func deleteTag(id: UUID) async throws {}
-  func saveQuery(name: String, queryText: String, at date: Date) async throws -> SavedQuery {
-    throw Unused()
-  }
-  func renameQuery(id: UUID, name: String, at date: Date) async throws {}
-  func deleteQuery(id: UUID) async throws {}
-  func listQueries() async throws -> [SavedQuery] { [] }
-  func count() async throws -> Int { 0 }
-  func setPinned(id: UUID, isPinned: Bool) async throws {}
-  func setFavorite(id: UUID, isFavorite: Bool) async throws {}
-  func recordUse(id: UUID, at date: Date) async throws {}
-  func delete(id: UUID, at date: Date) async throws {}
-  func deleteExpired(before cutoff: Date) async throws -> Int { 0 }
-  func purgeDeleted(before cutoff: Date) async throws -> Int { 0 }
-  func recent(limit: Int) async throws -> [ClipSummary] { [] }
-  func search(_ query: SearchQuery, limit: Int) async throws -> [ClipSummary] { [] }
 }

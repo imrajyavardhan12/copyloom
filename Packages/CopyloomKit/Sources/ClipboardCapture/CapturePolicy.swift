@@ -115,7 +115,7 @@ public struct CapturePolicy: Sendable {
   /// more matching lines, which prose almost never produces.
   public func classifyKind(_ text: String) -> ClipKind {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if Self.isColor(trimmed) { return .color }
+    if ColorLiteral(trimmed) != nil { return .color }
     if Self.isFileReference(trimmed) { return .file }
     if Self.isLink(trimmed) { return .link }
     if Self.isCode(text) { return .code }
@@ -132,50 +132,6 @@ public struct CapturePolicy: Sendable {
       return false
     }
     return true
-  }
-
-  private static func isColor(_ trimmed: String) -> Bool {
-    guard !trimmed.isEmpty else { return false }
-    if trimmed.hasPrefix("#") {
-      let hex = trimmed.dropFirst()
-      guard [3, 4, 6, 8].contains(hex.count) else { return false }
-      return hex.allSatisfy(\.isHexDigit)
-    }
-    let lower = trimmed.lowercased()
-    for function in ["rgb", "rgba", "hsl", "hsla"] {
-      guard lower.hasPrefix(function + "("), lower.hasSuffix(")") else { continue }
-      let inner = lower.dropFirst(function.count + 1).dropLast()
-      let parts = inner.split(separator: ",").map {
-        $0.trimmingCharacters(in: .whitespaces)
-      }
-      let channelCount = function.hasSuffix("a") ? 4 : 3
-      guard parts.count == channelCount else { continue }
-      let channels = parts.prefix(3)
-      let channelsValid: Bool
-      if function.hasPrefix("hsl") {
-        channelsValid = channels.enumerated().allSatisfy { index, part in
-          guard part.hasSuffix(index == 0 ? "" : "%") else { return false }
-          let number = index == 0 ? String(part) : String(part.dropLast())
-          guard let value = Int(number) else { return false }
-          return index == 0 ? (0...360).contains(value) : (0...100).contains(value)
-        }
-        guard channelsValid else { continue }
-      } else {
-        guard
-          channels.allSatisfy({ part in
-            guard let value = Int(part) else { return false }
-            return (0...255).contains(value)
-          })
-        else {
-          continue
-        }
-      }
-      if channelCount == 4 {
-        guard let alpha = Double(parts[3]), (0...1).contains(alpha) else { continue }
-      }
-      return true
-    }
-    return false
   }
 
   private static func isFileReference(_ trimmed: String) -> Bool {

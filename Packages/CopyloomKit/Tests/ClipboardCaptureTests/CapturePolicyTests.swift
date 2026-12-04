@@ -187,6 +187,9 @@ struct ClassificationTests {
     let nonColors = [
       "#ggg", "#12", "#12345", "rgb(300, 0, 0)", "rgb(1, 2)",
       "red", "Meeting #room3 notes", "#hashtag", "hsl(400, 50%, 50%)",
+      // The transforms can't convert these, so they aren't colors: an empty
+      // channel, and full-width hex digits.
+      "rgb(1,,2,3)", "#ＡＢＣ",
     ]
     for text in nonColors {
       #expect(policy.classifyKind(text) != .color, "flagged \(text)")

@@ -160,23 +160,20 @@ final class AppModel {
         await ocrQueue.runUntilCancelled(pollInterval: .seconds(5))
       }
       do {
-        globalHotKey = try GlobalHotKey { [weak self] in
-          self?.toggleQuickPaste()
-        }
+        globalHotKey = try GlobalHotKey(
+          keyCode: kVK_ANSI_V, modifiers: cmdKey | controlKey,
+          identifier: GlobalHotKey.quickPasteIdentifier
+        ) { [weak self] in self?.toggleQuickPaste() }
       } catch {
         lastEventText = "The ⌃⌘V shortcut is unavailable; use the Copyloom menu."
       }
       do {
         // Separate registration so a ⌃⌘L conflict degrades to menu-only
         // Library access without disturbing the paste shortcut.
-        libraryHotKey = try GlobalHotKey(registrations: [
-          GlobalHotKey.Registration(
-            keyCode: UInt32(kVK_ANSI_L),
-            modifiers: UInt32(cmdKey | controlKey),
-            identifier: GlobalHotKey.libraryIdentifier,
-            action: { [weak self] in self?.openLibrary() }
-          )
-        ])
+        libraryHotKey = try GlobalHotKey(
+          keyCode: kVK_ANSI_L, modifiers: cmdKey | controlKey,
+          identifier: GlobalHotKey.libraryIdentifier
+        ) { [weak self] in self?.openLibrary() }
       } catch {
         lastEventText =
           (lastEventText.map { $0 + " " } ?? "")
@@ -184,14 +181,10 @@ final class AppModel {
       }
       do {
         // Own registration, like ⌃⌘L: a clash leaves Paste Next in the menu.
-        pasteNextHotKey = try GlobalHotKey(registrations: [
-          GlobalHotKey.Registration(
-            keyCode: UInt32(kVK_ANSI_V),
-            modifiers: UInt32(controlKey | optionKey),
-            identifier: GlobalHotKey.pasteNextIdentifier,
-            action: { [weak self] in self?.pasteNextFromQueue() }
-          )
-        ])
+        pasteNextHotKey = try GlobalHotKey(
+          keyCode: kVK_ANSI_V, modifiers: controlKey | optionKey,
+          identifier: GlobalHotKey.pasteNextIdentifier
+        ) { [weak self] in self?.pasteNextFromQueue() }
       } catch {
         lastEventText =
           (lastEventText.map { $0 + " " } ?? "")

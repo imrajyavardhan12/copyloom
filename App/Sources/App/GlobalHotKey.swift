@@ -1,47 +1,30 @@
 import Carbon.HIToolbox
 import Foundation
 
-/// Global keyboard shortcuts via Carbon `RegisterEventHotKey` (no Input
-/// Monitoring permission required). One instance owns one event handler and
-/// any number of registrations; the handler dispatches by pressed hotkey ID
-/// so shortcuts never cross-fire.
+/// One global keyboard shortcut via Carbon `RegisterEventHotKey` (no Input
+/// Monitoring permission required). Each shortcut is its own instance, so a
+/// conflict on one leaves the others working. Every instance's handler sees
+/// every Copyloom hotkey and acts only on its own ID.
 final class GlobalHotKey {
   enum RegistrationError: Error {
     case installHandler(OSStatus)
     case register(OSStatus)
   }
 
-  struct Registration: Sendable {
-    var keyCode: UInt32
-    var modifiers: UInt32
-    var identifier: UInt32
-    var action: @MainActor @Sendable () -> Void
-  }
-
   static let quickPasteIdentifier: UInt32 = 1
   static let libraryIdentifier: UInt32 = 2
   static let pasteNextIdentifier: UInt32 = 3
 
-  private static let signature: OSType = 0x4350_4C4D  // CPLM
+  fileprivate static let signature: OSType = 0x4350_4C4D  // CPLM
 
-  private let context: HotKeyContext
   private let storage = HotKeyStorage()
 
-  convenience init(action: @escaping @MainActor @Sendable () -> Void) throws {
-    try self.init(registrations: [
-      Registration(
-        keyCode: UInt32(kVK_ANSI_V),
-        modifiers: UInt32(cmdKey | controlKey),
-        identifier: Self.quickPasteIdentifier,
-        action: action
-      )
-    ])
-  }
-
-  init(registrations: [Registration]) throws {
-    let context = HotKeyContext()
-    self.context = context
-    storage.context = context
+  init(
+    keyCode: Int, modifiers: Int, identifier: UInt32,
+    action: @escaping @MainActor @Sendable () -> Void
+  ) throws {
+    let box = HotKeyCallbackBox(identifier: identifier, action: action)
+    storage.box = box
 
     var eventType = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard),
@@ -52,67 +35,48 @@ final class GlobalHotKey {
       copyloomHotKeyHandler,
       1,
       &eventType,
-      Unmanaged.passUnretained(context).toOpaque(),
+      Unmanaged.passUnretained(box).toOpaque(),
       &storage.eventHandlerReference
     )
     guard installStatus == noErr else {
       throw RegistrationError.installHandler(installStatus)
     }
-
-    do {
-      for registration in registrations {
-        let box = HotKeyCallbackBox(
-          identifier: registration.identifier, action: registration.action)
-        context.boxes.append(box)
-        let hotKeyID = EventHotKeyID(
-          signature: Self.signature,
-          id: registration.identifier
-        )
-        var reference: EventHotKeyRef?
-        let registerStatus = RegisterEventHotKey(
-          registration.keyCode,
-          registration.modifiers,
-          hotKeyID,
-          GetApplicationEventTarget(),
-          0,
-          &reference
-        )
-        guard registerStatus == noErr, let reference else {
-          throw RegistrationError.register(registerStatus)
-        }
-        storage.hotKeyReferences.append(reference)
-      }
-    } catch {
+    let registerStatus = RegisterEventHotKey(
+      UInt32(keyCode),
+      UInt32(modifiers),
+      EventHotKeyID(signature: Self.signature, id: identifier),
+      GetApplicationEventTarget(),
+      0,
+      &storage.hotKeyReference
+    )
+    guard registerStatus == noErr else {
       storage.unregister()
-      throw error
+      throw RegistrationError.register(registerStatus)
     }
   }
 }
 
 private nonisolated final class HotKeyStorage: @unchecked Sendable {
-  var hotKeyReferences: [EventHotKeyRef] = []
+  var hotKeyReference: EventHotKeyRef?
   var eventHandlerReference: EventHandlerRef?
-  var context: HotKeyContext?
+  /// Kept alive until the handler that points at it is removed.
+  var box: HotKeyCallbackBox?
 
   func unregister() {
-    for reference in hotKeyReferences {
-      UnregisterEventHotKey(reference)
+    if let hotKeyReference {
+      UnregisterEventHotKey(hotKeyReference)
+      self.hotKeyReference = nil
     }
-    hotKeyReferences = []
     if let eventHandlerReference {
       RemoveEventHandler(eventHandlerReference)
       self.eventHandlerReference = nil
     }
-    context = nil
+    box = nil
   }
 
   deinit {
     unregister()
   }
-}
-
-private final class HotKeyContext: @unchecked Sendable {
-  var boxes: [HotKeyCallbackBox] = []
 }
 
 private final class HotKeyCallbackBox: NSObject, @unchecked Sendable {
@@ -131,7 +95,7 @@ private final class HotKeyCallbackBox: NSObject, @unchecked Sendable {
 
 private let copyloomHotKeyHandler: EventHandlerUPP = { _, event, userData in
   guard let event, let userData else { return OSStatus(eventNotHandledErr) }
-  let context = Unmanaged<HotKeyContext>.fromOpaque(userData).takeUnretainedValue()
+  let box = Unmanaged<HotKeyCallbackBox>.fromOpaque(userData).takeUnretainedValue()
   var pressed = EventHotKeyID(signature: 0, id: 0)
   let status: OSStatus = withUnsafeMutablePointer(to: &pressed) { pointer in
     pointer.withMemoryRebound(
@@ -149,7 +113,7 @@ private let copyloomHotKeyHandler: EventHandlerUPP = { _, event, userData in
     }
   }
   guard status == noErr else { return OSStatus(eventNotHandledErr) }
-  guard let box = context.boxes.first(where: { $0.identifier == pressed.id }) else {
+  guard pressed.signature == GlobalHotKey.signature, pressed.id == box.identifier else {
     return OSStatus(eventNotHandledErr)
   }
   box.performSelector(
