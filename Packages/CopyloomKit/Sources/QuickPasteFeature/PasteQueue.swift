@@ -50,6 +50,9 @@ public enum PasteQueueRefusal: Equatable, Sendable {
   /// Copyloom itself is frontmost: there is no target app, and advancing
   /// would lose the item.
   case copyloomFrontmost
+  /// Another app came to the front between the press and the paste, so ⌘V
+  /// would reach an app the user didn't press it in.
+  case targetChanged
 }
 
 /// Delivers one queued clip into whatever app is frontmost now. Unlike Quick

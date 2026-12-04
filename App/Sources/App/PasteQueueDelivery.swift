@@ -30,9 +30,8 @@ final class PasteQueueDelivery: PasteQueueDelivering {
   func deliverQueued(_ clip: ClipSummary) async throws -> PasteQueueDeliveryResult {
     // Copyloom's own window is not a paste target, and advancing here would
     // silently lose the item.
-    guard
-      NSWorkspace.shared.frontmostApplication?.bundleIdentifier != Bundle.main.bundleIdentifier
-    else {
+    let target = NSWorkspace.shared.frontmostApplication
+    guard target?.bundleIdentifier != Bundle.main.bundleIdentifier else {
       return .refused(.copyloomFrontmost)
     }
     // Wait for ⌃⌥ to come up before writing anything. A ⌘V posted while they
@@ -42,8 +41,23 @@ final class PasteQueueDelivery: PasteQueueDelivering {
     let canPaste = await PostEventAccess.read() == .granted
     guard await waitForModifierRelease() else { return .refused(.keysHeld) }
 
+    var image: (data: Data, uti: String)?
     if clip.kind == .image {
-      guard let image = await imageLoader(clip.id) else { return .unavailable }
+      guard let loaded = await imageLoader(clip.id) else { return .unavailable }
+      image = loaded
+    }
+    // Only ⌘V needs the same app; a copy is for the user's own ⌘V anywhere.
+    // macOS updates the frontmost app from the main run loop, so it settles
+    // first: the switch may have finished with the key release just seen.
+    // Nothing after the check waits, so the app checked is the one ⌘V reaches.
+    if canPaste {
+      try? await Task.sleep(for: .milliseconds(50))
+      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target?.processIdentifier
+      else {
+        return .refused(.targetChanged)
+      }
+    }
+    if let image {
       try copier.copyImage(
         image.data, uti: image.uti, sourceBundleID: clip.source?.bundleIdentifier)
     } else {

@@ -116,8 +116,8 @@ struct PasteQueueModelTests {
   }
 
   @Test(
-    "a refused delivery (keys held, Copyloom frontmost) keeps the item and records no use",
-    arguments: [PasteQueueRefusal.keysHeld, .copyloomFrontmost])
+    "a refused delivery (keys held, Copyloom frontmost, target changed) keeps the item and records no use",
+    arguments: [PasteQueueRefusal.keysHeld, .copyloomFrontmost, .targetChanged])
   func refusalKeepsItem(reason: PasteQueueRefusal) async {
     let clip = fixture("not yet")
     let repository = QuickPasteRepositorySpy(clips: [clip])

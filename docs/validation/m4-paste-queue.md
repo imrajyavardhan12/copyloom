@@ -35,6 +35,7 @@ first (path in Settings → Permissions).
 | Q3 | Repeat Q2 in Safari (a form with three fields; Tab between presses) and in Terminal | Same result in each app. |
 | Q4 | Queue three clips. Press ⌃⌥V and **keep holding** the keys for about three seconds, then release | Nothing is pasted while held, and nothing after release; status says to release ⌃⌥. **Record how many items the queue lost** (menu count before and after): expected **0**. A normal press afterwards pastes the first item. |
 | Q4b | Queue a clip, bring the Library window to the front, press ⌃⌥V | Nothing is pasted; status says to switch to the target app; the queue count is unchanged. |
+| Q4c | Queue three clips. In TextEdit press **⌃⌥V** and, still holding ⌃⌥, press ⌘Tab to Safari, then release everything | Nothing is pasted in either app; status says another app came to the front; the queue count is unchanged. A normal press in Safari afterwards pastes the first item. |
 | Q5 | Queue two clips, delete the first in the Library, press ⌃⌥V | The second clip is pasted; status mentions one skipped clip. The deleted text never appears. |
 | Q6 | Turn Accessibility off for Copyloom, queue a clip, press ⌃⌥V | Status says "Copied queued text; press ⌘V to paste. Enable Automatic Paste to paste directly." ⌘V pastes it. |
 | Q7 | Library inspector **Add to Queue** twice | "2 queued" appears beside the button; the menu shows **Paste Next (2 Queued)** and **Clear Paste Queue**; Clear empties it. |
@@ -47,6 +48,6 @@ first (path in Settings → Permissions).
 | Check | Result | Notes |
 | --- | --- | --- |
 | Q1–Q3 | | |
-| Q4, Q4b | | |
+| Q4, Q4b, Q4c | | |
 | Q5–Q6 | | |
 | Q7, Q7b, Q8, Q9 | | |

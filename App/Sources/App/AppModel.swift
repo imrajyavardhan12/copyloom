@@ -109,16 +109,6 @@ final class AppModel {
         }
       )
       self.quickPasteController = quickPasteController
-      postEventAccess = PostEventAccess.current()
-      // Opening a menu reads the grant again, so the status menu shows it
-      // switched on or off in System Settings without a relaunch: the read
-      // finishes after the menu is drawn, so by its next opening at the latest.
-      // Any menu of the app triggers it; only a change re-renders.
-      menuTrackingObserver = NotificationCenter.default.addObserver(
-        forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.refreshPermissionStatus() }
-      }
       // Transform results saved as clips pass the same text gate as a real
       // copy: size ceiling, sensitive detector, then kind classification.
       let outputGate = TextOutputGate()
@@ -239,6 +229,18 @@ final class AppModel {
       statusText = "Storage unavailable — capture is off"
       lastEventText = "Copyloom preserved the database and did not start capture."
     }
+    // Outside the database setup: the status menu shows the grant even when
+    // storage failed to open.
+    postEventAccess = PostEventAccess.current()
+    // Opening a menu reads the grant again, so the status menu shows it
+    // switched on or off in System Settings without a relaunch: the read
+    // finishes after the menu is drawn, so by its next opening at the latest.
+    // Any menu of the app triggers it; only a change re-renders.
+    menuTrackingObserver = NotificationCenter.default.addObserver(
+      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.refreshPermissionStatus() }
+    }
   }
 
   func enableCapture() {
@@ -354,7 +356,7 @@ final class AppModel {
   }
 
   /// Reads the grant and shows it, unless a read started later has already
-  /// answered; returns what is shown.
+  /// answered; returns what it read.
   @discardableResult
   private func readPostEventAccess() async -> PostEventAccess {
     accessReadCount &+= 1
@@ -364,18 +366,17 @@ final class AppModel {
     if read == accessReadCount, access != postEventAccess {
       postEventAccess = access
     }
-    return postEventAccess
+    return access
   }
 
   /// macOS says nothing when Accessibility is switched, so while the person
   /// is likely to be in System Settings this reads the grant once a second,
   /// for up to five minutes, until it changes, and says so when it is granted.
-  private func watchForPostEventAccess() {
+  private func watchForPostEventAccess(from start: PostEventAccess) {
     permissionWatch?.cancel()
     // The setup message, replaced when the grant arrives unless something
     // else has been reported since.
     let setupMessage = lastEventText
-    let start = postEventAccess
     permissionWatch = Task { @MainActor [weak self] in
       for _ in 0..<300 {
         try? await Task.sleep(for: .seconds(1))
@@ -399,8 +400,7 @@ final class AppModel {
     // The watch follows changes from the grant as it is now, not as shown.
     Task { @MainActor [weak self] in
       guard let self else { return }
-      await readPostEventAccess()
-      watchForPostEventAccess()
+      watchForPostEventAccess(from: await readPostEventAccess())
     }
     PasteCoordinator.openAccessibilitySettings()
   }
@@ -513,6 +513,9 @@ final class AppModel {
     case .refused(.keysHeld, _, let skipped):
       return
         "Release ⌃⌥ to paste; nothing was pasted and the queue did not advance.\(skippedNote(skipped))"
+    case .refused(.targetChanged, _, let skipped):
+      return
+        "Another app came to the front, so nothing was pasted and the queue did not advance.\(skippedNote(skipped))"
     case .failed(let remaining, let skipped):
       return
         "Could not paste the queued clip; it stays next (\(clips(remaining)) queued).\(skippedNote(skipped))"
@@ -538,8 +541,8 @@ final class AppModel {
       try? await Task.sleep(for: .milliseconds(500))
       guard let self else { return }
       let outcome = quickPasteController?.requestPostEventAccess()
-      await readPostEventAccess()
-      if outcome == .pendingInSettings { watchForPostEventAccess() }
+      let access = await readPostEventAccess()
+      if outcome == .pendingInSettings { watchForPostEventAccess(from: access) }
     }
   }
 

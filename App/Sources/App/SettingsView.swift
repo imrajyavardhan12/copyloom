@@ -313,6 +313,11 @@ struct SettingsView: View {
     .onAppear {
       model.refreshPermissionStatus()
     }
+    // The user switches Accessibility in System Settings and comes back.
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
+    { _ in
+      model.refreshPermissionStatus()
+    }
   }
 }
 

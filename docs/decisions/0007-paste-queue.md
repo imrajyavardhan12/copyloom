@@ -100,6 +100,11 @@ into the app that is frontmost *at that moment* and advances the cursor.
 - **Copyloom frontmost** (for example the Library window): refused the same
   way, with "Switch to the app you want to paste into". Copying and
   advancing there would just lose the item.
+- **Target changed** (added 2026-12-04): the frontmost app is recorded at the
+  press and checked again after the waits, just before writing; if another
+  app came to the front, the press is refused the same way ("Another app
+  came to the front"). Only when ⌘V will be posted: without Accessibility a
+  copy is for the user's own ⌘V wherever they are.
 - **Without Accessibility:** Paste Next copies the item and advances the
   cursor, and the status says to press ⌘V. The user's own ⌘V then pastes it.
   The cursor advances on copy so the next press gets the next item.
