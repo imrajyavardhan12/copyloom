@@ -436,6 +436,8 @@ final class AppModel {
         let cutoff = Date().addingTimeInterval(TimeInterval(-days * 24 * 3_600))
         let expired = try await repository.deleteExpired(before: cutoff)
         let purged = try await repository.purgeDeleted(before: cutoff)
+        // Disk only: if it fails, the next pass removes the files.
+        _ = try? await self?.database?.reconcileAttachments()
         guard !Task.isCancelled else { return }
         self?.refreshClipCount()
         if expired > 0 {
@@ -598,8 +600,9 @@ final class AppModel {
         let cutoff = Date().addingTimeInterval(TimeInterval(-days * 24 * 3_600))
         let expired = try await self.database?.repository.deleteExpired(before: cutoff) ?? 0
         _ = try await self.database?.repository.purgeDeleted(before: cutoff)
-        // Reclaim crash-orphaned attachment files on every launch-cycle pass.
-        _ = try await self.database?.reconcileAttachments()
+        // Deletes the files of attachments purged above, and crash orphans.
+        // Disk only: if it fails, the next pass removes the files.
+        _ = try? await self.database?.reconcileAttachments()
         guard !Task.isCancelled else { return }
         if expired > 0 {
           self.refreshClipCount()

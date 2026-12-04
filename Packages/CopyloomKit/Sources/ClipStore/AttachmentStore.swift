@@ -79,16 +79,11 @@ public struct AttachmentStore: @unchecked Sendable {
     try fileManager.createDirectory(
       at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
     let temporary = root.appending(path: "tmp-\(UUID().uuidString)", directoryHint: .notDirectory)
+    // The rename makes it atomic; stores run one at a time, under the
+    // database writer, so nothing else can create `destination` meanwhile.
     do {
-      try data.write(to: temporary, options: [.atomic])
-      do {
-        try fileManager.moveItem(at: temporary, to: destination)
-      } catch {
-        try? fileManager.removeItem(at: temporary)
-        // A concurrent writer stored identical bytes first; digests match, so
-        // the existing file is exactly what we would have written.
-        guard fileManager.fileExists(atPath: destination.path) else { throw error }
-      }
+      try data.write(to: temporary)
+      try fileManager.moveItem(at: temporary, to: destination)
     } catch {
       try? fileManager.removeItem(at: temporary)
       throw error
@@ -101,62 +96,27 @@ public struct AttachmentStore: @unchecked Sendable {
     try Data(contentsOf: url(for: relativePath))
   }
 
-  /// Best-effort removal; missing files are ignored so crash recovery and
-  /// concurrent cleanup never fail the caller.
-  public func remove(relativePaths: [String]) {
-    for path in relativePaths {
-      try? fileManager.removeItem(at: url(for: path))
+  /// Relative paths of every file in the store, leftover temp files
+  /// included. Relative, so symlinked parents (`/var` → `/private/var`)
+  /// can't break a match against database paths.
+  public func files() -> [String] {
+    (fileManager.subpaths(atPath: root.path) ?? []).filter {
+      (try? root.appending(path: $0).resourceValues(forKeys: [.isRegularFileKey]))?
+        .isRegularFile == true
     }
   }
 
-  /// Deletes files that are neither referenced (`knownPaths`) nor recent.
-  /// Returns the number of removed files. Empty shard directories are removed
-  /// on a best-effort basis. Paths are compared relative to the store root so
-  /// symlinked parents (e.g. `/var` → `/private/var` on macOS) cannot break
-  /// the known-path match.
-  @discardableResult
-  public func reconcile(knownPaths: Set<String>, olderThan cutoff: Date) throws -> Int {
-    guard fileManager.fileExists(atPath: root.path) else { return 0 }
-    guard let subpaths = fileManager.subpaths(atPath: root.path) else { return 0 }
-
-    var removed = 0
-    for subpath in subpaths {
-      let fileURL = root.appending(path: subpath)
-      let values = try? fileURL.resourceValues(forKeys: [
-        .isRegularFileKey, .contentModificationDateKey,
-      ])
-      guard values?.isRegularFile == true else { continue }
-      guard !knownPaths.contains(subpath) else { continue }
-      guard let modified = values?.contentModificationDate, modified < cutoff else {
-        continue
-      }
-      try? fileManager.removeItem(at: fileURL)
-      removed += 1
-    }
-    // Best-effort shard cleanup; failures are harmless.
-    if let shards = try? fileManager.contentsOfDirectory(
-      at: root, includingPropertiesForKeys: nil)
-    {
-      for shard in shards {
-        guard (try? shard.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        else { continue }
-        let inner =
-          (try? fileManager.contentsOfDirectory(
-            at: shard, includingPropertiesForKeys: nil)) ?? []
-        for second in inner {
-          if (try? fileManager.contentsOfDirectory(
-            at: second, includingPropertiesForKeys: nil))?.isEmpty == true
-          {
-            try? fileManager.removeItem(at: second)
-          }
-        }
-        if (try? fileManager.contentsOfDirectory(
-          at: shard, includingPropertiesForKeys: nil))?.isEmpty == true
-        {
-          try? fileManager.removeItem(at: shard)
-        }
+  /// Deletes the files, then each one's shard folders once they are empty.
+  public func remove(relativePaths: [String]) {
+    for path in relativePaths {
+      let file = url(for: path)
+      try? fileManager.removeItem(at: file)
+      // `rmdir` refuses a folder that isn't empty, so this stops at the
+      // first one still in use, and never goes above the root.
+      var folder = file.deletingLastPathComponent()
+      while folder.path.count > root.path.count, rmdir(folder.path) == 0 {
+        folder = folder.deletingLastPathComponent()
       }
     }
-    return removed
   }
 }

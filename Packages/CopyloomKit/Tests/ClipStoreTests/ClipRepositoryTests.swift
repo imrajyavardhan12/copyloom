@@ -479,7 +479,7 @@ struct ClipRepositoryTests {
     #expect(try await database.repository.count() == 0)
   }
 
-  @Test("expiry keeps the tombstone file until purge reclaims it")
+  @Test("expiry keeps the tombstone file until purge and reconcile reclaim it")
   func imageExpiryThenPurge() async throws {
     let directory = FileManager.default.temporaryDirectory
       .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -508,6 +508,7 @@ struct ClipRepositoryTests {
     #expect(
       try await database.repository.purgeDeleted(
         before: cutoff.addingTimeInterval(3_600)) == 1)
+    #expect(try await database.reconcileAttachments() == 1)
     #expect(!FileManager.default.fileExists(atPath: filePath))
     #expect(try await database.health().fts5IntegrityCheckPassed)
   }
@@ -536,7 +537,7 @@ struct ClipRepositoryTests {
     #expect(try await database.repository.attachmentData(for: UUID()) == nil)
   }
 
-  @Test("reconciles crash-orphaned attachment files")
+  @Test("reconciles crash-orphaned attachment files and keeps referenced ones")
   func reconcilesOrphanedFiles() async throws {
     let directory = FileManager.default.temporaryDirectory
       .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -549,14 +550,19 @@ struct ClipRepositoryTests {
     try FileManager.default.createDirectory(
       at: orphanURL.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("orphan".utf8).write(to: orphanURL)
-    try FileManager.default.setAttributes(
-      [.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)],
-      ofItemAtPath: orphanURL.path
-    )
+    let clipID = UUID()
+    _ = try await database.repository.saveAcceptedImage(
+      AcceptedImageClip(
+        id: clipID, data: Data([0x89, 0x50, 0x4E, 0x47]), uti: "public.png", width: 2, height: 2,
+        capturedAt: Date()))
 
-    #expect(try await database.reconcileAttachments(now: Date()) == 1)
+    #expect(try await database.reconcileAttachments() == 1)
     #expect(!FileManager.default.fileExists(atPath: orphanURL.path))
-    #expect(try await database.reconcileAttachments(now: Date()) == 0)
+    #expect(
+      !FileManager.default.fileExists(
+        atPath: orphanURL.deletingLastPathComponent().deletingLastPathComponent().path))
+    #expect(try await database.repository.attachmentData(for: clipID) != nil)
+    #expect(try await database.reconcileAttachments() == 0)
   }
 
   @Test("purges aged tombstones while keeping recent deletions and live clips")

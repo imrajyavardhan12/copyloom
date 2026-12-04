@@ -498,7 +498,8 @@ struct ArchiveSinkTests {
     let archive = try await export(source)
     _ = try await apply(archive, into: target)
     let attachment = try #require(try await target.database.repository.attachment(for: id))
-    target.database.attachments.remove(relativePaths: [attachment.relativePath])
+    try FileManager.default.removeItem(
+      at: target.database.attachments.url(for: attachment.relativePath))
     #expect(try await target.database.repository.attachmentData(for: id) == nil)
 
     _ = try await apply(archive, into: target)

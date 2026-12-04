@@ -94,22 +94,16 @@ struct GRDBArchiveSink: ClipArchiveSink {
   }
 
   func applyClips(_ clips: [PreparedClip], now: Date) async throws -> [AppliedClip] {
-    // Files first, as capture does: a crash before the commit leaves an
-    // orphan file the startup reconciler reclaims, never a row pointing at
-    // missing bytes. Content addressing makes this a no-op for known images.
-    var files: [StoredAttachment?] = []
-    for clip in clips {
-      if case .image(let image) = clip.content {
-        files.append(try attachments.store(data: image.data, uti: image.uti))
-      } else {
-        files.append(nil)
-      }
-    }
-    let stored = files
     let nowMilliseconds = now.millisecondsSince1970
 
-    return try await pool.write { database in
-      try clips.enumerated().map { index, clip in
+    return try await pool.write { [attachments] database in
+      // Under the writer, as capture stores them (see saveAcceptedImage).
+      // Content addressing makes this a no-op for known images.
+      let stored = try clips.map { clip -> StoredAttachment? in
+        guard case .image(let image) = clip.content else { return nil }
+        return try attachments.store(data: image.data, uti: image.uti)
+      }
+      return try clips.enumerated().map { index, clip in
         let content = Self.content(of: clip)
         if let existing = try Self.existingClip(for: content, database: database) {
           try Self.merge(clip, into: existing, database: database)

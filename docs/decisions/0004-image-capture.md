@@ -16,7 +16,7 @@ the design:
   storing/searching OCR output stays M3;
 - 2 GiB default managed-history disk budget;
 - attachments live as content-addressed files outside SQLite; temp/rename/commit
-  protocol with a grace-period orphan reconciler;
+  protocol with an orphan reconciler (amended 2026-12-04, see §4);
 - retention must bound disk (fixed by `purgeDeleted`, see review of `d369e20`).
 
 This ADR decides the schema, pipeline, and slice order before code.
@@ -82,10 +82,20 @@ representations); files are removed after commit. A startup/idle reconciler
 deletes unreferenced files older than a grace period (proposed 24 h) to cover
 crashes between commit and unlink.
 
+**Amended 2026-12-04.** Post-commit unlinking raced a save that reused the
+same content-addressed file before committing its reference, and the grace
+period didn't cover a reused file, whose mtime is old. Now files are created
+only while holding the database writer (inside the write that commits their
+reference), and deleted only by the reconciler: it lists files without the
+writer, then, holding it, re-reads the referenced paths and deletes the listed
+files still unreferenced. Purge deletes rows only, and the grace period is
+gone. This assumes one Copyloom process per data folder.
+
 ### 5. Retention and disk budget
 
 `purgeDeleted` extends naturally: its transaction additionally collects
-orphaned attachment paths, unlinked post-commit. Full 2 GiB budget
+orphaned attachment paths, unlinked post-commit (amended 2026-12-04: purge
+deletes the rows and the reconciler that runs after it deletes the files, §4). Full 2 GiB budget
 enforcement (oldest-first pressure expiry with durable-item visibility) is
 **deferred** past this slice; this slice records attachments-dir size during
 cleanup and exposes it in Settings later. Capturing images without the purge

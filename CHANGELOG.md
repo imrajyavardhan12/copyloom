@@ -70,6 +70,7 @@ All notable changes to Copyloom will be documented here. The format follows [Kee
 
 ### Fixed
 
+- Purging old deletions could remove an image file that a new copy of the same image had just started using, leaving a clip with no image; the startup reconciler had the same race. Attachment files are now created and deleted only while holding the database writer: saves and imports store files inside their write, purge deletes rows only, and the reconciler, the one place files are deleted, no longer needs its 24-hour grace period. "Delete Expired History Now" reclaims the files right away.
 - The image privacy gate decoded and ran OCR on an image before checking its pixel count, and screened only the first frame of a multi-frame image (such as a multi-page TIFF) while storing and exporting every frame. It now checks the pixel count of all frames from the headers before decoding anything, and screens every frame. A Vision request that was cancelled or didn't finish now refuses the image instead of reading as "no text".
 - The image preflight timeout couldn't return while Vision was still working; the timeout now stops the scan.
 - ⌘1–9 in Quick Paste on a row that doesn't exist (⌘7 with three results) pasted the selected clip; it now does nothing.

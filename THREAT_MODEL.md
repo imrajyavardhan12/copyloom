@@ -159,7 +159,7 @@ Untrusted apps/users ─▶ global NSPasteboard ─▶ capture policy ─▶ in-
 - standardize/rescope and verify every resolved path remains under the attachment root;
 - private permissions, no following attacker-controlled symlinks, atomic temp-write/rename;
 - verify SHA-256 before use/export/backup;
-- DB references commit after file creation; grace-period orphan reconciler handles crashes;
+- files are created (inside the reference's write) and deleted (by the reconciler) only while holding the database writer, so a deletion can never race a save that reuses the same file; the reconciler also handles crash orphans;
 - delete only when no DB references remain.
 
 **Residual risk:** file and DB transactions cannot be one atomic operation; reconciliation is required.

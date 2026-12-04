@@ -112,19 +112,22 @@ public final class AppDatabase: Sendable {
     try pool.close()
   }
 
-  /// Removes attachment files with no referencing representation that are
-  /// older than the grace period. Covers crashes between the purge commit
-  /// and post-commit unlinking. Returns the number of removed files.
+  /// Removes attachment files no attachment row names: those of purged
+  /// clips, and any a crash or rolled-back write left. The only place files
+  /// are deleted. Returns how many unreferenced files it found.
   @discardableResult
-  public func reconcileAttachments(
-    gracePeriod: TimeInterval = 24 * 3_600,
-    now: Date = Date()
-  ) async throws -> Int {
-    let known = try await pool.read { database in
-      Set(
+  public func reconcileAttachments() async throws -> Int {
+    // The walk can take a second on a large library, so it runs outside the
+    // writer. Saves store files only while holding the writer, so a listed
+    // file a save has since reused is in the attachments table by the time
+    // this holds it, and files stored after the walk aren't listed.
+    let files = attachments.files()
+    return try await pool.writeWithoutTransaction { [attachments] database in
+      let known = Set(
         try String.fetchAll(database, sql: "SELECT relative_path FROM attachments"))
+      let orphans = files.filter { !known.contains($0) }
+      attachments.remove(relativePaths: orphans)
+      return orphans.count
     }
-    return try attachments.reconcile(
-      knownPaths: known, olderThan: now.addingTimeInterval(-gracePeriod))
   }
 }

@@ -167,15 +167,16 @@ struct GRDBClipRepository: ClipRepository, Sendable {
       throw ClipStoreError.invalidImageDimensions
     }
 
-    // File first: a crash before the DB commit leaves an orphan file, which
-    // the startup reconciler reclaims. The reverse order would leave a
-    // database row pointing at bytes that do not exist.
-    let stored = try attachments.store(data: clip.data, uti: clip.uti)
     let dedupeHash = ImageHasher.dedupeHash(data: clip.data, uti: clip.uti)
     let capturedAt = clip.capturedAt.millisecondsSince1970
     let byteCount = clip.data.count
 
-    return try await pool.write { database in
+    return try await pool.write { [attachments] database in
+      // Attachment files are created only while holding the writer, and the
+      // reconciler deletes them only while holding it, so it can't remove a
+      // file this save reuses before its row commits. A rollback leaves an
+      // orphan file for the reconciler.
+      let stored = try attachments.store(data: clip.data, uti: clip.uti)
       let attachmentID = try Self.upsertAttachment(
         digest: stored.sha256,
         uti: clip.uti.lowercased(),
@@ -448,7 +449,9 @@ struct GRDBClipRepository: ClipRepository, Sendable {
     // the retention cutoff, so they survive this run and are hard-purged on
     // a later run once the tombstone itself ages out. Total disk stays
     // bounded to roughly two retention windows with no extra setting.
-    let (purgedClips, orphanPaths): (Int, [String]) = try await pool.write { database in
+    // Rows only: the files of attachments removed here go in
+    // `AppDatabase.reconcileAttachments`, the one place files are deleted.
+    return try await pool.write { database in
       try database.execute(
         sql: """
           DELETE FROM clips
@@ -458,32 +461,17 @@ struct GRDBClipRepository: ClipRepository, Sendable {
         arguments: [cutoffMilliseconds]
       )
       let purgedClips = database.changesCount
-      let orphanPaths = try String.fetchAll(
-        database,
+      try database.execute(
         sql: """
-          SELECT relative_path FROM attachments
+          DELETE FROM attachments
           WHERE id NOT IN (
             SELECT attachment_id FROM clip_representations
             WHERE attachment_id IS NOT NULL
           )
           """
       )
-      if !orphanPaths.isEmpty {
-        try database.execute(
-          sql: """
-            DELETE FROM attachments
-            WHERE id NOT IN (
-              SELECT attachment_id FROM clip_representations
-              WHERE attachment_id IS NOT NULL
-            )
-            """
-        )
-      }
-      return (purgedClips, orphanPaths)
+      return purgedClips
     }
-    // Best-effort: a crash here leaves files the startup reconciler reclaims.
-    attachments.remove(relativePaths: orphanPaths)
-    return purgedClips
   }
 
   func recent(limit: Int) async throws -> [ClipSummary] {

@@ -249,7 +249,7 @@ The selected clip remains on the system clipboard. v1 does not restore the prior
 - Database, WAL/SHM and attachment root live in the app container/Application Support.
 - Original captured images and large representation blobs are content-addressed by SHA-256 under two-level relative paths.
 - Copied file URLs are references, not silently duplicated file contents. Persist ordered URLs and, where legitimately granted, security-scoped bookmark data. Surface stale/unavailable references.
-- File creation protocol: validate digest → write private temp file → optional fsync according to durability policy → atomic rename → commit DB reference. A startup/idle reconciler removes old unreferenced temp/orphan files after a grace period.
+- File creation protocol: validate digest → write private temp file → optional fsync according to durability policy → atomic rename → commit DB reference, all while holding the database writer. Purge deletes rows only; the reconciler, the one place files are deleted, lists files, then deletes those still unreferenced while holding the writer, so it never races a save that reuses a file. This assumes one Copyloom process per data folder (ADR 0004 §4).
 - Deletion removes DB references transactionally; physical shared attachment removal occurs only when no representation references it.
 - Backups use SQLite online backup plus attachment manifest/checksums. Never copy only the SQLite main file while WAL is active.
 
@@ -369,7 +369,7 @@ Release-only benchmarks with deterministic 100k corpus: capture transaction, ded
 | Accessibility paste can target incorrectly across focus/Spaces/secure fields | Unintended disclosure | Retained target identity, activation confirmation/timeout, copy-only fallback, signed manual matrix |
 | FTS target may not hold at 100k records | Product-defining latency failure | Deterministic Release benchmark before UI polish; tune schema/prefixes from evidence only |
 | Pasteboard providers and image payloads are unbounded/untrusted | UI stall, memory pressure, parser crash | Supported types only, immediate caps, bounded queues, fuzz/adversarial fixtures; acknowledge pre-read size limit |
-| File and DB writes are not one transaction | Orphans or missing attachments | Temp/rename/commit protocol, checksums, grace-period reconciler and crash tests |
+| File and DB writes are not one transaction | Orphans or missing attachments | Temp/rename/commit protocol under the database writer, checksums, writer-held reconciler and crash tests |
 | Plaintext FTS conflicts with a future locked Vault | Secret leakage or architecture rewrite | Keep Vault out of normal schema/index and require separate cryptographic/search design |
 | Sandboxing/distribution differences | Entitlement, update or App Review blockers | Decide channel early and validate sandboxed direct + MAS-compatible behavior before Phase 2 |
 | Xcode 26 project output could unnecessarily raise the contributor toolchain floor | Contributors on older supported Xcode cannot build | Use conventional checked-in groups/project format, document Xcode 26.6 baseline, and validate the project through shared CLI schemes |

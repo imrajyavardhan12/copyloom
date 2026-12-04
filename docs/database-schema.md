@@ -139,7 +139,7 @@ CREATE TABLE attachments (
 );
 ```
 
-Paths are generated from the digest and validated to remain under the attachment root. Reference counts are derived with SQL to avoid a mutable count drifting from reality. Attachment GC selects rows with no representation references, then uses a grace period/file reconciliation protocol.
+Paths are generated from the digest and validated to remain under the attachment root. Reference counts are derived with SQL to avoid a mutable count drifting from reality. Attachment GC deletes rows with no representation references; the reconciler then deletes files no row names, holding the database writer, which saves also hold while storing files.
 
 Regular v1 history attachments are not app-level encrypted. `encryption` reserves migration compatibility; it is not a Vault design.
 
