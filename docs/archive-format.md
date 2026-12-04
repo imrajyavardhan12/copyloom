@@ -64,7 +64,7 @@ My Library.copyloom/
     ab/cd/abcdef…<64 hex>.png
 ```
 
-Written to `My Library.copyloom.partial/` and renamed only after everything verifies. **A directory without `manifest.json` is incomplete by definition**, and the importer rejects it.
+Written to `My Library.copyloom.partial/`, created exclusively (an existing one is never deleted or reused; the export stops instead), and renamed only after everything verifies. **A directory without `manifest.json` is incomplete by definition**, and the importer rejects it.
 
 ### `manifest.json`
 

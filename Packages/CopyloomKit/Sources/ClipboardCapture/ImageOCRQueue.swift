@@ -140,8 +140,8 @@ public struct ImageOCRQueue: Sendable {
         hasText: !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       )
     } catch {
-      // Completion race (deleted mid-flight sheds the job inside the
-      // repository): nothing to retry, back off quietly.
+      // Deleted mid-scan (`clipNotFound`) or a storage error: nothing to
+      // retry, back off quietly.
       return .noWork
     }
   }

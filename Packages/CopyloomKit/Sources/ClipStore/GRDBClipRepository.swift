@@ -898,28 +898,9 @@ struct GRDBClipRepository: ClipRepository, Sendable {
   func markOCRIndexed(clipID: UUID, text: String, at date: Date) async throws {
     let milliseconds = date.millisecondsSince1970
     try await pool.write { database in
-      guard
-        let clipRowID = try Int64.fetchOne(
-          database,
-          sql: "SELECT id FROM clips WHERE uuid = ?",
-          arguments: [clipID.uuidString.lowercased()]
-        )
-      else {
-        throw ClipStoreError.clipNotFound(clipID)
-      }
-      let deletedAt: Int64? = try Int64.fetchOne(
-        database,
-        sql: "SELECT deleted_at FROM clips WHERE id = ?",
-        arguments: [clipRowID]
-      )
-      guard deletedAt == nil else {
-        // Lost a race with a user delete: shed the job, index nothing.
-        try database.execute(
-          sql: "DELETE FROM image_ocr_jobs WHERE clip_id = ?",
-          arguments: [clipRowID]
-        )
-        return
-      }
+      let clipRowID = try Self.clipRowID(id: clipID, database: database)
+      // A clip deleted mid-scan throws `clipNotFound` above; the delete
+      // already removed its search document and job.
       try database.execute(
         sql: """
           UPDATE search_documents SET ocr = ?, updated_at = ?
@@ -927,20 +908,6 @@ struct GRDBClipRepository: ClipRepository, Sendable {
           """,
         arguments: [text, milliseconds, clipRowID]
       )
-      if database.changesCount == 0 {
-        // Defensive: every clip owns a search document, but a fallback
-        // upsert keeps one missed write from wedging the queue forever.
-        try database.execute(
-          sql: """
-            INSERT INTO search_documents (clip_id, body, ocr, applications, updated_at)
-            VALUES (?, '', ?, '', ?)
-            ON CONFLICT(clip_id) DO UPDATE SET
-                ocr = excluded.ocr,
-                updated_at = excluded.updated_at
-            """,
-          arguments: [clipRowID, text, milliseconds]
-        )
-      }
       // Attempts are history, not reset: a job that errored twice then
       // scanned clean keeps its count.
       try database.execute(
@@ -951,30 +918,13 @@ struct GRDBClipRepository: ClipRepository, Sendable {
           """,
         arguments: [OCRJobStatus.indexed.rawValue, milliseconds, clipRowID]
       )
-      if database.changesCount == 0 {
-        try database.execute(
-          sql: """
-            INSERT OR IGNORE INTO image_ocr_jobs (clip_id, status, attempts, updated_at)
-            VALUES (?, ?, 0, ?)
-            """,
-          arguments: [clipRowID, OCRJobStatus.indexed.rawValue, milliseconds]
-        )
-      }
     }
   }
 
   func markOCRWithheld(clipID: UUID, at date: Date) async throws {
     let milliseconds = date.millisecondsSince1970
     try await pool.write { database in
-      guard
-        let clipRowID = try Int64.fetchOne(
-          database,
-          sql: "SELECT id FROM clips WHERE uuid = ?",
-          arguments: [clipID.uuidString.lowercased()]
-        )
-      else {
-        throw ClipStoreError.clipNotFound(clipID)
-      }
+      let clipRowID = try Self.clipRowID(id: clipID, database: database)
       // Quarantine withholds entirely: any previously indexed text is
       // cleared so sensitive findings never linger in FTS.
       try database.execute(
@@ -992,30 +942,13 @@ struct GRDBClipRepository: ClipRepository, Sendable {
           """,
         arguments: [OCRJobStatus.withheld.rawValue, milliseconds, clipRowID]
       )
-      if database.changesCount == 0 {
-        try database.execute(
-          sql: """
-            INSERT OR IGNORE INTO image_ocr_jobs (clip_id, status, attempts, updated_at)
-            VALUES (?, ?, 0, ?)
-            """,
-          arguments: [clipRowID, OCRJobStatus.withheld.rawValue, milliseconds]
-        )
-      }
     }
   }
 
   func recordOCRAttempt(clipID: UUID, at date: Date) async throws -> Int {
     let milliseconds = date.millisecondsSince1970
     return try await pool.write { database in
-      guard
-        let clipRowID = try Int64.fetchOne(
-          database,
-          sql: "SELECT id FROM clips WHERE uuid = ?",
-          arguments: [clipID.uuidString.lowercased()]
-        )
-      else {
-        throw ClipStoreError.clipNotFound(clipID)
-      }
+      let clipRowID = try Self.clipRowID(id: clipID, database: database)
       try database.execute(
         sql: """
           UPDATE image_ocr_jobs

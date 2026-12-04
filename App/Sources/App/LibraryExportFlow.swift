@@ -45,7 +45,8 @@ enum LibraryExportFlow {
     return panel.runModal() == .OK ? panel.url : nil
   }
 
-  /// A fresh name inside `folder`; the exporter never overwrites anything.
+  /// A fresh name inside `folder` whose `.partial` staging name is free too,
+  /// so a folder left by an interrupted export doesn't block the next one.
   private static func uniqueDestination(in folder: URL) -> URL {
     let stamp = Date.now.formatted(
       .verbatim(
@@ -54,7 +55,10 @@ enum LibraryExportFlow {
     let base = "Copyloom Export \(stamp)"
     var candidate = folder.appending(path: base, directoryHint: .isDirectory)
     var counter = 2
-    while (try? FileManager.default.attributesOfItem(atPath: candidate.path)) != nil {
+    func taken(_ path: String) -> Bool {
+      (try? FileManager.default.attributesOfItem(atPath: path)) != nil
+    }
+    while taken(candidate.path) || taken(candidate.path + ".partial") {
       candidate = folder.appending(path: "\(base) \(counter)", directoryHint: .isDirectory)
       counter += 1
     }

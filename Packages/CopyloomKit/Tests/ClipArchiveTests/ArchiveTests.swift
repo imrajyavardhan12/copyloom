@@ -197,6 +197,20 @@ struct ArchiveWriterTests {
     }
   }
 
+  @Test("a staging folder that is already there is never deleted or reused")
+  func existingStagingSurvives() throws {
+    let scratch = try Scratch()
+    let staging = URL(fileURLWithPath: scratch.archiveURL.path + ".partial")
+    let file = staging.appending(path: "notes.txt")
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    try Data("keep".utf8).write(to: file)
+
+    #expect(throws: ArchiveError.destinationExists) {
+      _ = try ArchiveWriter(destination: scratch.archiveURL)
+    }
+    #expect(try Data(contentsOf: file) == Data("keep".utf8))
+  }
+
   @Test("only supported image types and sizes are accepted")
   func attachmentRules() throws {
     let scratch = try Scratch()

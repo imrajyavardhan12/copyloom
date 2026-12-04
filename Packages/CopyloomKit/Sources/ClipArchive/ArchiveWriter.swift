@@ -25,14 +25,23 @@ public final class ArchiveWriter {
     if (try? fileManager.attributesOfItem(atPath: destination.path)) != nil {
       throw ArchiveError.destinationExists
     }
-    // A stale `.partial` can only be ours from an interrupted export.
-    try? fileManager.removeItem(at: partial)
-    try fileManager.createDirectory(at: partial, withIntermediateDirectories: true)
-    let clipsURL = partial.appending(path: "clips.jsonl")
-    guard fileManager.createFile(atPath: clipsURL.path, contents: nil) else {
-      throw CocoaError(.fileWriteUnknown)
+    // Created exclusively: a `.partial` already there may be anyone's, so it
+    // is never deleted or written into. `cancel()` removes only this one.
+    do {
+      try fileManager.createDirectory(at: partial, withIntermediateDirectories: false)
+    } catch CocoaError.fileWriteFileExists {
+      throw ArchiveError.destinationExists
     }
-    clipsHandle = try FileHandle(forWritingTo: clipsURL)
+    do {
+      let clipsURL = partial.appending(path: "clips.jsonl")
+      guard fileManager.createFile(atPath: clipsURL.path, contents: nil) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      clipsHandle = try FileHandle(forWritingTo: clipsURL)
+    } catch {
+      try? fileManager.removeItem(at: partial)
+      throw error
+    }
   }
 
   /// Stores image bytes content-addressed by SHA-256. Identical bytes are

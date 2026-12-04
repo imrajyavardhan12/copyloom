@@ -70,6 +70,7 @@ All notable changes to Copyloom will be documented here. The format follows [Kee
 
 ### Fixed
 
+- Starting an export deleted any existing `<name>.partial` folder beside the destination, which could be another export in progress or unrelated files. The staging folder is now created exclusively and never deleted unless this export made it; a new export picks a name whose staging folder is free, and a folder left by an interrupted export stays until you delete it.
 - Purging old deletions could remove an image file that a new copy of the same image had just started using, leaving a clip with no image; the startup reconciler had the same race. Attachment files are now created and deleted only while holding the database writer: saves and imports store files inside their write, purge deletes rows only, and the reconciler, the one place files are deleted, no longer needs its 24-hour grace period. "Delete Expired History Now" reclaims the files right away.
 - The image privacy gate decoded and ran OCR on an image before checking its pixel count, and screened only the first frame of a multi-frame image (such as a multi-page TIFF) while storing and exporting every frame. It now checks the pixel count of all frames from the headers before decoding anything, and screens every frame. A Vision request that was cancelled or didn't finish now refuses the image instead of reading as "no text".
 - The image preflight timeout couldn't return while Vision was still working; the timeout now stops the scan.

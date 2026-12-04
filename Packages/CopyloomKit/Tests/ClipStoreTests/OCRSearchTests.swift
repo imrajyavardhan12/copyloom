@@ -189,6 +189,18 @@ struct OCRSearchTests {
     let deletedID = try await saveImage(database)
     try await database.repository.delete(id: deletedID, at: .now)
     #expect(try await database.repository.ocrJob(for: deletedID) == nil)
+    // A scan that finishes after the delete finds no clip and changes nothing.
+    await #expect(throws: ClipStoreError.clipNotFound(deletedID)) {
+      try await database.repository.markOCRWithheld(clipID: deletedID, at: .now)
+    }
+    await #expect(throws: ClipStoreError.clipNotFound(deletedID)) {
+      try await database.repository.markOCRIndexed(clipID: deletedID, text: "late", at: .now)
+    }
+    #expect(try await database.repository.ocrJob(for: deletedID) == nil)
+    #expect(
+      try await database.repository.search(
+        SearchQuery(text: [.term("late")], filters: []), limit: 20
+      ).isEmpty)
 
     let oldDate = Date(timeIntervalSince1970: 1_700_000_000)
     let expiredID = UUID()
