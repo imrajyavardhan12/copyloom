@@ -10,7 +10,6 @@ import QuickPasteFeature
 @MainActor
 final class PasteQueueDelivery: PasteQueueDelivering {
   private let copier: PasteboardClipCopier
-  private let imageLoader: @MainActor (UUID) async -> (data: Data, uti: String)?
 
   /// How long the shortcut's modifier keys may stay down before Copyloom
   /// gives up on this press (nothing is written; the item stays next).
@@ -19,12 +18,8 @@ final class PasteQueueDelivery: PasteQueueDelivering {
     .maskControl, .maskAlternate, .maskCommand, .maskShift,
   ]
 
-  init(
-    copier: PasteboardClipCopier = PasteboardClipCopier(),
-    imageLoader: @escaping @MainActor (UUID) async -> (data: Data, uti: String)?
-  ) {
+  init(copier: PasteboardClipCopier) {
     self.copier = copier
-    self.imageLoader = imageLoader
   }
 
   func deliverQueued(_ clip: ClipSummary) async throws -> PasteQueueDeliveryResult {
@@ -41,10 +36,11 @@ final class PasteQueueDelivery: PasteQueueDelivering {
     let canPaste = await PostEventAccess.read() == .granted
     guard await waitForModifierRelease() else { return .refused(.keysHeld) }
 
-    var image: (data: Data, uti: String)?
-    if clip.kind == .image {
-      guard let loaded = await imageLoader(clip.id) else { return .unavailable }
-      image = loaded
+    let item: NSPasteboardItem
+    do {
+      item = try await copier.item(for: clip)
+    } catch PasteboardClipCopier.CopyError.imageUnavailable {
+      return .unavailable
     }
     // Only ⌘V needs the same app; a copy is for the user's own ⌘V anywhere.
     // macOS updates the frontmost app from the main run loop, so it settles
@@ -57,12 +53,7 @@ final class PasteQueueDelivery: PasteQueueDelivering {
         return .refused(.targetChanged)
       }
     }
-    if let image {
-      try copier.copyImage(
-        image.data, uti: image.uti, sourceBundleID: clip.source?.bundleIdentifier)
-    } else {
-      try copier.copy(clip)
-    }
+    try copier.write(item)
 
     guard canPaste else { return .copied }
     try PasteKeystroke.postCommandV()

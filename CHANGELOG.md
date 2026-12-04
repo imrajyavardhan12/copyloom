@@ -70,6 +70,8 @@ All notable changes to Copyloom will be documented here. The format follows [Kee
 
 ### Fixed
 
+- Copied files were stored as their paths without the text size limit every other text clip has, so capture could keep a clip that export then refused. File paths now go through the same size and sensitivity checks as text.
+- Quick Paste said "Copied" for an image whose file was gone, counted a use and closed, though nothing was written. It now says it couldn't deliver the clip and stays open. Quick Paste, Paste Next and the Library now share one step that loads a clip and writes it to the pasteboard.
 - Paste Next (⌃⌥V) checked the frontmost app when pressed but posted ⌘V after waiting for the keys to come up and loading the clip, so switching apps in between pasted into the wrong one. When it will paste, it now checks again just before writing and refuses, keeping the item, if another app came to the front.
 - The Accessibility status: it is read at launch and on every menu opening even when the database fails to open, the Permissions tab follows a change made in System Settings when Copyloom becomes active again, and the watch after "Open Accessibility Settings" compares the grant it just read rather than the one on screen.
 - Starting an export deleted any existing `<name>.partial` folder beside the destination, which could be another export in progress or unrelated files. The staging folder is now created exclusively and never deleted unless this export made it; a new export picks a name whose staging folder is free, and a folder left by an interrupted export stays until you delete it.

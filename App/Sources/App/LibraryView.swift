@@ -337,22 +337,8 @@ struct LibraryView: View {
   }
 
   private func copyClip(_ clip: ClipSummary) async {
-    let copier = PasteboardClipCopier()
-    do {
-      if clip.kind == .image {
-        guard let data = await model.imageData(for: clip.id),
-          let meta = try? await model.attachmentMeta(for: clip.id)
-        else {
-          return
-        }
-        try copier.copyImage(
-          data, uti: meta.uti, sourceBundleID: clip.source?.bundleIdentifier)
-      } else {
-        try copier.copy(clip)
-      }
-    } catch {
-      // Copy failures stay silent here; the inspector surfaces them.
-    }
+    // Copy failures stay silent here; the inspector surfaces them.
+    try? await PasteboardClipCopier { await model.image(for: $0) }.copy(clip)
   }
 }
 
@@ -832,7 +818,7 @@ private struct InspectorView: View {
   private func copyTransformResult(_ preview: TransformPreview) {
     copyError = false
     do {
-      try PasteboardClipCopier().copyText(preview.output, sourceBundleID: nil)
+      try PasteboardClipCopier { _ in nil }.copyText(preview.output, sourceBundleID: nil)
     } catch {
       copyError = true
     }
@@ -903,20 +889,8 @@ private struct InspectorView: View {
 
   private func copyClip(_ clip: ClipSummary) async {
     copyError = false
-    let copier = PasteboardClipCopier()
     do {
-      if clip.kind == .image {
-        guard let data = await model.imageData(for: clip.id),
-          let meta = try? await model.attachmentMeta(for: clip.id)
-        else {
-          copyError = true
-          return
-        }
-        try copier.copyImage(
-          data, uti: meta.uti, sourceBundleID: clip.source?.bundleIdentifier)
-      } else {
-        try copier.copy(clip)
-      }
+      try await PasteboardClipCopier { await model.image(for: $0) }.copy(clip)
     } catch {
       copyError = true
     }

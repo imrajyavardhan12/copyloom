@@ -13,21 +13,18 @@ final class PasteCoordinator: ClipDelivering {
   private let copier: PasteboardClipCopier
   private let onBeforePaste: @MainActor () -> Void
   private let onStatus: StatusHandler
-  private let imageLoader: @MainActor (UUID) async -> (data: Data, uti: String)?
   // Keep a strong reference for the lifetime of the panel. NSWorkspace may
   // return a short-lived wrapper that disappears if retained weakly.
   private var targetApplication: NSRunningApplication?
 
   init(
-    copier: PasteboardClipCopier = PasteboardClipCopier(),
+    copier: PasteboardClipCopier,
     onBeforePaste: @escaping @MainActor () -> Void,
-    onStatus: @escaping StatusHandler,
-    imageLoader: @escaping @MainActor (UUID) async -> (data: Data, uti: String)? = { _ in nil }
+    onStatus: @escaping StatusHandler
   ) {
     self.copier = copier
     self.onBeforePaste = onBeforePaste
     self.onStatus = onStatus
-    self.imageLoader = imageLoader
   }
 
   func prepare(targetApplication: NSRunningApplication?) {
@@ -39,22 +36,16 @@ final class PasteCoordinator: ClipDelivering {
   }
 
   func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {
+    // First: a missing image file throws before the target is used up, so
+    // the panel stays open (the model reports it, records no use) and the
+    // next pick still pastes into the same app.
+    let item = try await copier.item(for: clip)
     let preparedTarget = targetApplication
     defer { targetApplication = nil }
     // One permission read for the whole delivery, made while the clip is copied.
     async let readAccess: PostEventAccess =
       mode == .copyOnly ? .notGranted : await PostEventAccess.read()
-    if clip.kind == .image {
-      // Plain-text mode has no distinct meaning for images; both deliver bytes.
-      guard let image = await imageLoader(clip.id) else {
-        onStatus("Copied; the image file is no longer available.")
-        return
-      }
-      try copier.copyImage(
-        image.data, uti: image.uti, sourceBundleID: clip.source?.bundleIdentifier)
-    } else {
-      try copier.copy(clip, plainText: mode == .plainText)
-    }
+    try copier.write(item)
 
     guard mode != .copyOnly else {
       onStatus("Copied to the clipboard.")

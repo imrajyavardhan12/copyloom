@@ -94,22 +94,21 @@ public final class ClipboardCaptureService {
     guard pasteboard.changeCount == observedChangeCount else {
       return .skipped(.inconsistentSnapshot)
     }
+    return await accept(text, kind: policy.classifyKind(text), source: source)
+  }
+
+  /// Every text clip, copied files' paths included: size ceiling, sensitive
+  /// detector, then storage.
+  private func accept(_ text: String, kind: ClipKind, source: ClipSource?) async -> CaptureOutcome {
     guard text.utf8.count <= configuration.maximumTextBytes else {
       return .skipped(.tooLarge)
     }
     guard sensitiveContentDetector.inspect(text) == .safe else {
       return .skipped(.sensitiveContent)
     }
-
     do {
       let summary = try await repository.saveAcceptedText(
-        AcceptedTextClip(
-          id: makeUUID(),
-          kind: policy.classifyKind(text),
-          text: text,
-          capturedAt: now(),
-          source: source
-        )
+        AcceptedTextClip(id: makeUUID(), kind: kind, text: text, capturedAt: now(), source: source)
       )
       return .captured(summary)
     } catch {
@@ -159,23 +158,6 @@ public final class ClipboardCaptureService {
     guard pasteboard.changeCount == observedChangeCount else {
       return .skipped(.inconsistentSnapshot)
     }
-    let text = urls.map(\.path).joined(separator: "\n")
-    guard sensitiveContentDetector.inspect(text) == .safe else {
-      return .skipped(.sensitiveContent)
-    }
-    do {
-      let summary = try await repository.saveAcceptedText(
-        AcceptedTextClip(
-          id: makeUUID(),
-          kind: .file,
-          text: text,
-          capturedAt: now(),
-          source: source
-        )
-      )
-      return .captured(summary)
-    } catch {
-      return .failed(.storage)
-    }
+    return await accept(urls.map(\.path).joined(separator: "\n"), kind: .file, source: source)
   }
 }

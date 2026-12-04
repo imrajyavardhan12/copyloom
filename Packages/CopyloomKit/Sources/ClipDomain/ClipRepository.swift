@@ -125,3 +125,15 @@ extension ClipRepository {
 extension ClipRepository {
   public func clip(id: UUID) async throws -> ClipSummary? { nil }
 }
+
+extension ClipRepository {
+  /// An image clip's bytes and type; nil when the clip or its file is gone.
+  public func image(for id: UUID) async -> (data: Data, uti: String)? {
+    guard let meta = try? await attachment(for: id),
+      let data = try? await attachmentData(for: id)
+    else {
+      return nil
+    }
+    return (data, meta.uti)
+  }
+}

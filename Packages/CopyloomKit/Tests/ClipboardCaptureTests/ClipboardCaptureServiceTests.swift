@@ -109,7 +109,7 @@ struct ClipboardCaptureServiceTests {
     #expect(await repository.savedClips().isEmpty)
   }
 
-  @Test("rejects text beyond the configured byte limit before storage")
+  @Test("rejects text and file paths beyond the configured byte limit before storage")
   func rejectsOversizeText() async throws {
     let pasteboard = FakePasteboard()
     let repository = RepositorySpy()
@@ -124,6 +124,14 @@ struct ClipboardCaptureServiceTests {
     )
     pasteboard.changeCount = 1
     pasteboard.text = "four"
+
+    #expect(await service.pollOnce() == .skipped(.tooLarge))
+
+    // Copied files are stored as their paths, which are text too.
+    pasteboard.metadataValue = PasteboardMetadata(
+      changeCount: 2, typeIdentifiers: [PasteboardTypeIdentifier.fileURL])
+    pasteboard.changeCount = 2
+    pasteboard.fileURLs = [URL(fileURLWithPath: "/tmp/four")]
 
     #expect(await service.pollOnce() == .skipped(.tooLarge))
     #expect(await repository.savedClips().isEmpty)

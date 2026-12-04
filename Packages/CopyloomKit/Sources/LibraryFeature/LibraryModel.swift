@@ -739,8 +739,8 @@ public final class LibraryModel {
     }
   }
 
-  public func imageData(for id: UUID) async -> Data? {
-    try? await repository.attachmentData(for: id)
+  public func image(for id: UUID) async -> (data: Data, uti: String)? {
+    await repository.image(for: id)
   }
 
   /// Quarantine state for one clip: nil means no OCR job (non-images, or

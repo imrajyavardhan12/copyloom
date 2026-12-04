@@ -91,14 +91,8 @@ final class AppModel {
       let repository = database.repository
       let pasteQueue = PasteQueueModel(
         repository: repository,
-        delivery: PasteQueueDelivery(imageLoader: { id in
-          guard let meta = try? await repository.attachment(for: id),
-            let data = try? await repository.attachmentData(for: id)
-          else {
-            return nil
-          }
-          return (data, meta.uti)
-        })
+        delivery: PasteQueueDelivery(
+          copier: PasteboardClipCopier { await repository.image(for: $0) })
       )
       self.pasteQueue = pasteQueue
       let quickPasteController = QuickPastePanelController(
