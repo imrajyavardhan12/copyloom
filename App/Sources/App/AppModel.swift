@@ -147,8 +147,19 @@ final class AppModel {
         libraryImporter: importActions.apply
       )
       self.libraryModel = libraryModel
+      var libraryCoordinator: PasteCoordinator?
+      #if DEBUG
+        // ADR 0009 trial: in Debug builds the Library is the clipboard
+        // surface, pasting back through its own instance of Quick Paste's
+        // coordinator and copier.
+        libraryCoordinator = PasteCoordinator(
+          copier: PasteboardClipCopier { await repository.image(for: $0) },
+          onBeforePaste: { [weak self] in self?.libraryWindowController?.hide() },
+          onStatus: { [weak self] in self?.lastEventText = $0 },
+          mayHandBack: { [weak self] in self?.libraryWindowController?.mayHandBack() ?? false })
+      #endif
       self.libraryWindowController = LibraryWindowController(
-        model: libraryModel, pasteQueue: pasteQueue)
+        model: libraryModel, pasteQueue: pasteQueue, pasteCoordinator: libraryCoordinator)
       // M3 slice 4: serial background OCR over stored images. Idle
       // priority, cancellable, crash-resumable via image_ocr_jobs; the
       // 5 s poll also picks up captures made after launch within seconds.
@@ -159,36 +170,44 @@ final class AppModel {
       ocrTask = Task.detached(priority: .background) {
         await ocrQueue.runUntilCancelled(pollInterval: .seconds(5))
       }
-      do {
-        globalHotKey = try GlobalHotKey(
-          keyCode: kVK_ANSI_V, modifiers: cmdKey | controlKey,
-          identifier: GlobalHotKey.quickPasteIdentifier
-        ) { [weak self] in self?.toggleQuickPaste() }
-      } catch {
-        lastEventText = "The ⌃⌘V shortcut is unavailable; use the Copyloom menu."
-      }
-      do {
-        // Separate registration so a ⌃⌘L conflict degrades to menu-only
-        // Library access without disturbing the paste shortcut.
-        libraryHotKey = try GlobalHotKey(
-          keyCode: kVK_ANSI_L, modifiers: cmdKey | controlKey,
-          identifier: GlobalHotKey.libraryIdentifier
-        ) { [weak self] in self?.openLibrary() }
-      } catch {
-        lastEventText =
-          (lastEventText.map { $0 + " " } ?? "")
-          + "The ⌃⌘L Library shortcut is unavailable; use the Copyloom menu."
-      }
-      do {
-        // Own registration, like ⌃⌘L: a clash leaves Paste Next in the menu.
-        pasteNextHotKey = try GlobalHotKey(
-          keyCode: kVK_ANSI_V, modifiers: controlKey | optionKey,
-          identifier: GlobalHotKey.pasteNextIdentifier
-        ) { [weak self] in self?.pasteNextFromQueue() }
-      } catch {
-        lastEventText =
-          (lastEventText.map { $0 + " " } ?? "")
-          + "The ⌃⌥V Paste Next shortcut is unavailable; use the Copyloom menu."
+      #if DEBUG
+        // Offscreen preview renders and measurements must not claim the installed copy's shortcuts.
+        let registersShortcuts = !PreviewMode.isEnabled || PreviewMode.isLive
+      #else
+        let registersShortcuts = true
+      #endif
+      if registersShortcuts {
+        do {
+          globalHotKey = try GlobalHotKey(
+            keyCode: kVK_ANSI_V, modifiers: cmdKey | controlKey,
+            identifier: GlobalHotKey.quickPasteIdentifier
+          ) { [weak self] in self?.toggleQuickPaste() }
+        } catch {
+          lastEventText = "The ⌃⌘V shortcut is unavailable; use the Copyloom menu."
+        }
+        do {
+          // Separate registration so a ⌃⌘L conflict degrades to menu-only
+          // Library access without disturbing the paste shortcut.
+          libraryHotKey = try GlobalHotKey(
+            keyCode: kVK_ANSI_L, modifiers: cmdKey | controlKey,
+            identifier: GlobalHotKey.libraryIdentifier
+          ) { [weak self] in self?.openLibrary() }
+        } catch {
+          lastEventText =
+            (lastEventText.map { $0 + " " } ?? "")
+            + "The ⌃⌘L Library shortcut is unavailable; use the Copyloom menu."
+        }
+        do {
+          // Own registration, like ⌃⌘L: a clash leaves Paste Next in the menu.
+          pasteNextHotKey = try GlobalHotKey(
+            keyCode: kVK_ANSI_V, modifiers: controlKey | optionKey,
+            identifier: GlobalHotKey.pasteNextIdentifier
+          ) { [weak self] in self?.pasteNextFromQueue() }
+        } catch {
+          lastEventText =
+            (lastEventText.map { $0 + " " } ?? "")
+            + "The ⌃⌥V Paste Next shortcut is unavailable; use the Copyloom menu."
+        }
       }
       #if DEBUG
         let isPreview = PreviewMode.isEnabled
@@ -446,13 +465,48 @@ final class AppModel {
   }
 
   func toggleQuickPaste() {
+    // Read before anything activates Copyloom.
+    let target = NSWorkspace.shared.frontmostApplication
+    if let library = libraryWindowController, library.isClipboardSurface {
+      summonLibrary(library, target: target, toggles: true)
+      return
+    }
     refreshPermissionStatus()
-    quickPasteController?.toggle(
-      targetApplication: NSWorkspace.shared.frontmostApplication
-    )
+    quickPasteController?.toggle(targetApplication: target)
+  }
+
+  #if DEBUG
+    /// For `COPYLOOM_PREVIEW=measure` only.
+    var measuredSurfaces: (QuickPastePanelController?, LibraryWindowController?) {
+      (quickPasteController, libraryWindowController)
+    }
+  #endif
+
+  /// Debug builds' trial: the Library replaces Quick Paste (ADR 0009).
+  var isLibraryClipboardSurface: Bool { libraryWindowController?.isClipboardSurface == true }
+
+  /// The Debug menu's one "Open Library": opens it or brings it forward,
+  /// never closes it.
+  func showLibrary() {
+    guard let library = libraryWindowController, library.isClipboardSurface else { return }
+    summonLibrary(library, target: NSWorkspace.shared.frontmostApplication, toggles: false)
+  }
+
+  private func summonLibrary(
+    _ library: LibraryWindowController, target: NSRunningApplication?, toggles: Bool
+  ) {
+    // A fresh read: the Library names a paste target only if it can paste.
+    Task {
+      library.summon(
+        target: target, canPaste: await readPostEventAccess() == .granted, toggles: toggles)
+    }
   }
 
   func openLibrary() {
+    if isLibraryClipboardSurface {
+      toggleQuickPaste()
+      return
+    }
     libraryWindowController?.toggle()
   }
 

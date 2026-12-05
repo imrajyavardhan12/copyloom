@@ -10,7 +10,6 @@ struct LibraryView: View {
   @Bindable var model: LibraryModel
   @Environment(PasteQueueModel.self) private var pasteQueue: PasteQueueModel?
   @State private var query = ""
-  @State private var searchTask: Task<Void, Never>?
   @State private var sheet: LibrarySheet?
   @State private var sheetName = ""
   @State private var sheetQuery = ""
@@ -72,6 +71,9 @@ struct LibraryView: View {
     } content: {
       VStack(spacing: 0) {
         contentList
+        if model.acceptsDelivery {
+          SurfaceHint(model: model, canQueue: pasteQueue != nil)
+        }
       }
       .navigationSplitViewColumnWidth(min: 300, ideal: 400, max: 560)
       .navigationTitle(model.title)
@@ -125,17 +127,11 @@ struct LibraryView: View {
       await model.refresh()
       await model.refreshCollections()
     }
-    .onDisappear {
-      searchTask?.cancel()
-    }
-    .onChange(of: query) { _, newValue in
-      searchTask?.cancel()
-      searchTask = Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(150))
-        guard !Task.isCancelled else { return }
-        await model.search(newValue)
-      }
-    }
+    // A fresh summon starts from an empty search (ADR 0009 trial); the
+    // model has already reset its query, so this clears the field only.
+    .onChange(of: model.searchClearRevision) { query = "" }
+    // The model debounces, so a Return can wait for the text typed so far.
+    .onChange(of: query) { _, newValue in model.updateQuery(newValue) }
   }
 
   private var targetSelection: Binding<LibraryTarget?> {
@@ -298,7 +294,6 @@ struct LibraryView: View {
           ForEach(model.items) { clip in
             LibraryCard(model: model, clip: clip, isSelected: model.selectedID == clip.id)
               .onTapGesture { model.select(id: clip.id) }
-              .onTapGesture(count: 2) { model.select(id: clip.id) }
               .contextMenu {
                 clipMenu(clip)
               }
@@ -307,15 +302,21 @@ struct LibraryView: View {
         .padding(12)
       }
     } else {
-      List(model.items, id: \.id, selection: itemSelection) { clip in
-        LibraryRow(model: model, clip: clip)
-          .tag(clip.id)
-          .listRowSeparator(.hidden)
-          .contextMenu {
-            clipMenu(clip)
-          }
+      ScrollViewReader { proxy in
+        List(model.items, id: \.id, selection: itemSelection) { clip in
+          LibraryRow(model: model, clip: clip)
+            .tag(clip.id)
+            .listRowSeparator(.hidden)
+            .contextMenu {
+              clipMenu(clip)
+            }
+        }
+        .listStyle(.inset)
+        // Arrows in the search field move the selection; keep it in view.
+        .onChange(of: model.selectedID) { _, id in
+          if let id { proxy.scrollTo(id) }
+        }
       }
-      .listStyle(.inset)
     }
   }
 
@@ -339,6 +340,37 @@ struct LibraryView: View {
   private func copyClip(_ clip: ClipSummary) async {
     // Copy failures stay silent here; the inspector surfaces them.
     try? await PasteboardClipCopier { await model.image(for: $0) }.copy(clip)
+  }
+}
+
+/// What Return does, under the results, while the Library is the
+/// clipboard surface (ADR 0009 trial). It names the app a paste goes to.
+private struct SurfaceHint: View {
+  let model: LibraryModel
+  let canQueue: Bool
+
+  var body: some View {
+    HStack(spacing: 12) {
+      if let error = model.deliveryError {
+        Text(error).foregroundStyle(.red)
+      } else {
+        if let target = model.pasteTargetName {
+          Text("↩ Paste to \(target)").fontWeight(.medium)
+          Text("⌘↩ Copy")
+        } else {
+          Text("↩ Copy").fontWeight(.medium)
+        }
+        if canQueue { Text("⇧↩ Queue") }
+        Text("esc Close")
+      }
+      Spacer(minLength: 0)
+    }
+    .font(.system(size: 11.5))
+    .foregroundStyle(.secondary)
+    .lineLimit(1)
+    .padding(.horizontal, 14)
+    .padding(.vertical, 7)
+    .background(.bar)
   }
 }
 
@@ -481,6 +513,18 @@ private struct InspectorView: View {
           details(for: clip)
           TagEditor(model: model, clip: clip)
           Divider()
+          // The clipboard surface's primary action (ADR 0009 trial).
+          if model.acceptsDelivery, let target = model.pasteTargetName {
+            Button {
+              Task { await model.activateSelected() }
+            } label: {
+              Label("Paste to \(target)", systemImage: "return")
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .help("Return. ⌘Return copies only.")
+          }
           actionBar(for: clip)
           transformResult
           if copyError {
@@ -715,12 +759,7 @@ private struct InspectorView: View {
 
   private func actionBar(for clip: ClipSummary) -> some View {
     HStack(spacing: 10) {
-      Button {
-        Task { await copyClip(clip) }
-      } label: {
-        Label("Copy", systemImage: "doc.on.doc")
-      }
-      .buttonStyle(.borderedProminent)
+      copyButton(for: clip, prominent: !(model.acceptsDelivery && model.pasteTargetName != nil))
       transformMenu(for: clip)
       if let pasteQueue {
         Button {
@@ -745,6 +784,20 @@ private struct InspectorView: View {
       }
       .buttonStyle(.borderless)
       .foregroundStyle(.red.opacity(0.85))
+    }
+  }
+
+  @ViewBuilder
+  private func copyButton(for clip: ClipSummary, prominent: Bool) -> some View {
+    let button = Button {
+      Task { await copyClip(clip) }
+    } label: {
+      Label("Copy", systemImage: "doc.on.doc")
+    }
+    if prominent {
+      button.buttonStyle(.borderedProminent)
+    } else {
+      button.buttonStyle(.bordered)
     }
   }
 

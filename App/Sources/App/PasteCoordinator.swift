@@ -13,6 +13,7 @@ final class PasteCoordinator: ClipDelivering {
   private let copier: PasteboardClipCopier
   private let onBeforePaste: @MainActor () -> Void
   private let onStatus: StatusHandler
+  private let mayHandBack: @MainActor () -> Bool
   // Keep a strong reference for the lifetime of the panel. NSWorkspace may
   // return a short-lived wrapper that disappears if retained weakly.
   private var targetApplication: NSRunningApplication?
@@ -20,11 +21,13 @@ final class PasteCoordinator: ClipDelivering {
   init(
     copier: PasteboardClipCopier,
     onBeforePaste: @escaping @MainActor () -> Void,
-    onStatus: @escaping StatusHandler
+    onStatus: @escaping StatusHandler,
+    mayHandBack: @escaping @MainActor () -> Bool = { true }
   ) {
     self.copier = copier
     self.onBeforePaste = onBeforePaste
     self.onStatus = onStatus
+    self.mayHandBack = mayHandBack
   }
 
   func prepare(targetApplication: NSRunningApplication?) {
@@ -58,7 +61,13 @@ final class PasteCoordinator: ClipDelivering {
     let access = await readAccess
     switch access {
     case .granted:
-      break
+      // A surface that takes focus (the Library trial) can't hand it back
+      // once the person chose another app during the load or the read: no
+      // activation, no ⌘V. Quick Paste never takes focus and always may.
+      guard mayHandBack() else {
+        onStatus("Copied; another app came to the front, so nothing was pasted.")
+        return
+      }
     case .grantedSinceLaunch:
       onBeforePaste()
       onStatus("Copied. Quit and reopen Copyloom to finish enabling automatic paste.")
