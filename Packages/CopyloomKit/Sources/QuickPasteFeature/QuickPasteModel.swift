@@ -25,6 +25,9 @@ public final class QuickPasteModel {
   public private(set) var isLoading = false
   public private(set) var isDelivering = false
   public private(set) var errorMessage: String?
+  /// Bumped whenever the panel re-opens, so a reused SwiftUI view resets its
+  /// search field and focus without recreating `NSHostingView`.
+  public private(set) var openRevision = 0
   /// The session Paste Queue, when the app wires one (⇧↵ adds to it).
   public let pasteQueue: PasteQueueModel?
 
@@ -58,6 +61,10 @@ public final class QuickPasteModel {
   public var selectedClip: ClipSummary? {
     guard items.indices.contains(selectedIndex) else { return nil }
     return items[selectedIndex]
+  }
+
+  public func prepareForOpen() {
+    openRevision &+= 1
   }
 
   public func loadRecent() async {

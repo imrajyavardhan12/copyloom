@@ -605,7 +605,14 @@ struct GRDBClipRepository: ClipRepository, Sendable {
   }
 
   func collectionClips(collectionID: UUID, limit: Int) async throws -> [ClipSummary] {
+    try await collectionClips(collectionID: collectionID, limit: limit, offset: 0)
+  }
+
+  func collectionClips(
+    collectionID: UUID, limit: Int, offset: Int
+  ) async throws -> [ClipSummary] {
     try validate(limit: limit)
+    let pageOffset = max(offset, 0)
     return try await pool.read { database in
       let rows = try Row.fetchAll(
         database,
@@ -625,9 +632,9 @@ struct GRDBClipRepository: ClipRepository, Sendable {
             AND collection.deleted_at IS NULL
             AND c.deleted_at IS NULL
           ORDER BY item.position DESC, item.added_at DESC, c.id DESC
-          LIMIT ?
+          LIMIT ? OFFSET ?
           """,
-        arguments: [collectionID.uuidString.lowercased(), limit]
+        arguments: [collectionID.uuidString.lowercased(), limit, pageOffset]
       )
       return try rows.map(Self.summary)
     }
@@ -827,7 +834,11 @@ struct GRDBClipRepository: ClipRepository, Sendable {
   }
 
   func search(_ query: SearchQuery, limit: Int) async throws -> [ClipSummary] {
-    try await fetch(query: query, limit: limit)
+    try await fetch(query: query, limit: limit, offset: 0)
+  }
+
+  func search(_ query: SearchQuery, limit: Int, offset: Int) async throws -> [ClipSummary] {
+    try await fetch(query: query, limit: limit, offset: max(offset, 0))
   }
 
   // MARK: - Searchable OCR
@@ -1003,7 +1014,8 @@ struct GRDBClipRepository: ClipRepository, Sendable {
     }
   }
 
-  private func fetch(query: SearchQuery, limit: Int) async throws -> [ClipSummary] {
+  private func fetch(query: SearchQuery, limit: Int, offset: Int = 0) async throws -> [ClipSummary]
+  {
     try validate(limit: limit)
     // A word of punctuation only gives FTS5 no word to match, and would empty
     // the results the moment it is typed after a real word (`kube -`). Text of
@@ -1139,7 +1151,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
         }
       }
 
-      arguments += [limit]
+      arguments += [limit, offset]
       // Non-FTS pages pin the timeline index. Without statistics the planner
       // inverts: the bare timeline query builds a full sort (measured 50 ms
       // p95 at 100 k) while a kind-filtered twin walks the index (0.5 ms) —
@@ -1172,7 +1184,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
           LEFT JOIN applications latest_app ON latest_app.id = c.latest_application_id
           WHERE \(predicates.joined(separator: " AND "))
           ORDER BY \(orderClause)
-          LIMIT ?
+          LIMIT ? OFFSET ?
           """,
         arguments: arguments
       )

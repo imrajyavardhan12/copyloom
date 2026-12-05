@@ -26,6 +26,12 @@ struct QuickPasteView: View {
       searchFocused = true
       Task { await model.loadRecent() }
     }
+    .onChange(of: model.openRevision) {
+      searchTask?.cancel()
+      query = ""
+      searchFocused = true
+      Task { await model.loadRecent() }
+    }
     .onDisappear {
       searchTask?.cancel()
     }

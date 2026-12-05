@@ -278,6 +278,12 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     case kVK_ANSI_F where modifiers.contains(.command):
       focusSearch(in: window)
       return true
+    case kVK_ANSI_LeftBracket where modifiers.contains(.command):
+      Task { await model.cycleSection(by: -1) }
+      return true
+    case kVK_ANSI_RightBracket where modifiers.contains(.command):
+      Task { await model.cycleSection(by: 1) }
+      return true
     case kVK_Escape:
       // A Return already pressed (waiting on results) finishes and dismisses.
       if model.isDelivering { return true }

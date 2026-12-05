@@ -199,9 +199,13 @@ public struct TransformPreview: Equatable, Sendable {
 @MainActor
 @Observable
 public final class LibraryModel {
+  public static let pageSize = 200
+
   public private(set) var section: LibrarySection = .history
   public private(set) var density: LibraryDensity = .list
   public private(set) var items: [ClipSummary] = []
+  public private(set) var hasMoreItems = false
+  public private(set) var isLoadingMore = false
   public private(set) var selectedID: UUID? {
     didSet {
       if selectedID != oldValue {
@@ -276,6 +280,8 @@ public final class LibraryModel {
   /// no debounce pending. Every list load ends in `finishLoading`.
   @ObservationIgnored private var settleWaiters: [CheckedContinuation<Void, Never>] = []
   @ObservationIgnored private var handBack: HandBackState = .allowed
+  @ObservationIgnored private var activePageLoader:
+    (@MainActor (Int) async throws -> [ClipSummary])?
 
   public init(
     repository: any ClipRepository,
@@ -331,6 +337,14 @@ public final class LibraryModel {
     activeSmartQueryID = nil
     selectedID = nil
     await refresh()
+  }
+
+  /// Cycles through static library sections (`⌘[` / `⌘]`).
+  public func cycleSection(by delta: Int) async {
+    let sections = LibrarySection.allCases
+    guard let current = sections.firstIndex(of: section) else { return }
+    let next = (current + delta + sections.count) % sections.count
+    await select(section: sections[next])
   }
 
   public var title: String {
@@ -1051,10 +1065,32 @@ public final class LibraryModel {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
   }
 
-  private func runCollectionListing(id: UUID) async {
-    await replaceItems {
-      try await repository.collectionClips(collectionID: id, limit: 200)
+  /// Appends the next page for the active listing (history, section, search,
+  /// collection, or smart collection) without resetting selection.
+  public func loadMore() async {
+    guard hasMoreItems, !isLoading, !isLoadingMore, let loader = activePageLoader else { return }
+    let generation = requestGeneration
+    let offset = items.count
+    isLoadingMore = true
+    defer { isLoadingMore = false }
+    do {
+      let page = try await loader(offset)
+      guard generation == requestGeneration else { return }
+      let seen = Set(items.map(\.id))
+      items.append(contentsOf: page.filter { !seen.contains($0.id) })
+      hasMoreItems = page.count == Self.pageSize
+    } catch {
+      guard generation == requestGeneration else { return }
+      errorMessage = "Unable to load older history"
     }
+  }
+
+  private func runCollectionListing(id: UUID) async {
+    let loader: @MainActor (Int) async throws -> [ClipSummary] = { [repository] offset in
+      try await repository.collectionClips(collectionID: id, limit: Self.pageSize, offset: offset)
+    }
+    activePageLoader = loader
+    await replaceItems { try await loader(0) }
   }
 
   private func runSmartListing(id: UUID) async {
@@ -1087,10 +1123,12 @@ public final class LibraryModel {
   }
 
   private func runQuery(text: [SearchTextClause], filters: [SearchFilter]) async {
-    await replaceItems {
-      try await repository.search(
-        SearchQuery(text: text, filters: filters), limit: 200)
+    let query = SearchQuery(text: text, filters: filters)
+    let loader: @MainActor (Int) async throws -> [ClipSummary] = { [repository] offset in
+      try await repository.search(query, limit: Self.pageSize, offset: offset)
     }
+    activePageLoader = loader
+    await replaceItems { try await loader(0) }
   }
 
   private func replaceItems(
@@ -1099,11 +1137,13 @@ public final class LibraryModel {
     requestGeneration &+= 1
     let generation = requestGeneration
     isLoading = true
+    hasMoreItems = false
     errorMessage = nil
     do {
       let newItems = try await operation()
       guard generation == requestGeneration else { return }
       items = newItems
+      hasMoreItems = newItems.count == Self.pageSize
       if let selectedID, !newItems.contains(where: { $0.id == selectedID }) {
         self.selectedID = nil
       }

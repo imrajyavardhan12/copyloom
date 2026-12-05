@@ -25,6 +25,7 @@ public protocol ClipRepository: Sendable {
   func addToCollection(collectionID: UUID, clipID: UUID, at date: Date) async throws
   func removeFromCollection(collectionID: UUID, clipID: UUID) async throws
   func collectionClips(collectionID: UUID, limit: Int) async throws -> [ClipSummary]
+  func collectionClips(collectionID: UUID, limit: Int, offset: Int) async throws -> [ClipSummary]
 
   // MARK: - Tags
 
@@ -75,6 +76,7 @@ public protocol ClipRepository: Sendable {
   func clip(id: UUID) async throws -> ClipSummary?
 
   func search(_ query: SearchQuery, limit: Int) async throws -> [ClipSummary]
+  func search(_ query: SearchQuery, limit: Int, offset: Int) async throws -> [ClipSummary]
 
   // MARK: - Searchable OCR (M3 slice 4)
 
@@ -129,6 +131,18 @@ extension ClipRepository {
 // delivered. The GRDB repository implements real lookup.
 extension ClipRepository {
   public func clip(id: UUID) async throws -> ClipSummary? { nil }
+
+  public func search(_ query: SearchQuery, limit: Int, offset: Int) async throws -> [ClipSummary] {
+    guard offset == 0 else { return [] }
+    return try await search(query, limit: limit)
+  }
+
+  public func collectionClips(
+    collectionID: UUID, limit: Int, offset: Int
+  ) async throws -> [ClipSummary] {
+    guard offset == 0 else { return [] }
+    return try await collectionClips(collectionID: collectionID, limit: limit)
+  }
 }
 
 extension ClipRepository {

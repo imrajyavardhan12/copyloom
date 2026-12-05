@@ -53,6 +53,10 @@ final class QuickPastePanelController {
     // Titled, full-size-content windows add the titlebar height to the frame. The glass is exactly
     // the 680×460 view, so the frame must match or an invisible strip sits above it.
     panel.setFrame(NSRect(x: 0, y: 0, width: 680, height: 460), display: false)
+    // Built once and reused across opens: rebuilding NSHostingView cost ~25–40 ms per show.
+    let hosting = NSHostingView(rootView: QuickPasteView(model: model))
+    hosting.safeAreaRegions = []
+    panel.contentView = hosting
     panel.onKeyEvent = { [weak self] event in
       self?.handleKeyEvent(event) ?? false
     }
@@ -77,15 +81,10 @@ final class QuickPastePanelController {
   func show(targetApplication: NSRunningApplication?) {
     let start = CFAbsoluteTimeGetCurrent()
     pasteCoordinator.prepare(targetApplication: targetApplication)
-    let hosting = NSHostingView(rootView: QuickPasteView(model: model))
-    // The hidden titlebar would otherwise inset the content and push the footer out of the glass.
-    hosting.safeAreaRegions = []
-    panel.contentView = hosting
+    model.prepareForOpen()
     positionOnActiveScreen()
     panel.orderFrontRegardless()
     panel.makeKey()
-    // Numeric-only performance telemetry for the M2 warm-open evidence.
-    // No clip content, queries, or identifiers are logged.
     os_log(
       "quickpaste panel-show %.2fms", log: .quickPaste, type: .default,
       (CFAbsoluteTimeGetCurrent() - start) * 1_000)

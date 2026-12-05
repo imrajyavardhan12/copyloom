@@ -609,4 +609,33 @@ struct ClipRepositoryTests {
     #expect(liveSearch.map(\.id) == [liveID])
     #expect(try await database.health().fts5IntegrityCheckPassed)
   }
+
+  @Test("search paginates cleanly with offset without overlapping rows")
+  func paginatesWithOffset() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let database = try AppDatabase.open(at: directory.appending(path: "copyloom.sqlite"))
+    defer { try? database.close() }
+    let base = Date(timeIntervalSince1970: 1_750_000_000)
+    var expectedNewestFirst: [UUID] = []
+    for index in 0..<5 {
+      let id = UUID()
+      expectedNewestFirst.insert(id, at: 0)
+      _ = try await database.repository.saveAcceptedText(
+        AcceptedTextClip(
+          id: id, text: "page item \(index)", capturedAt: base.addingTimeInterval(Double(index)))
+      )
+    }
+
+    let query = SearchQuery(text: [], filters: [])
+    let page1 = try await database.repository.search(query, limit: 2, offset: 0)
+    let page2 = try await database.repository.search(query, limit: 2, offset: 2)
+    let page3 = try await database.repository.search(query, limit: 2, offset: 4)
+
+    #expect((page1 + page2 + page3).map(\.id) == expectedNewestFirst)
+    #expect(page3.count == 1)
+  }
 }

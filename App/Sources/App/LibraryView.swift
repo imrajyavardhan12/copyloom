@@ -71,6 +71,7 @@ struct LibraryView: View {
       }
     } content: {
       VStack(spacing: 0) {
+        FilterSuggestionBar(query: $query)
         contentList
         if model.acceptsDelivery {
           SurfaceHint(model: model, pasteQueue: pasteQueue)
@@ -303,6 +304,7 @@ struct LibraryView: View {
           }
         }
         .padding(12)
+        loadMoreFooter
       }
     } else {
       ScrollViewReader { proxy in
@@ -319,7 +321,28 @@ struct LibraryView: View {
         .onChange(of: model.selectedID) { _, id in
           if let id { proxy.scrollTo(id) }
         }
+        loadMoreFooter
       }
+    }
+  }
+
+  @ViewBuilder
+  private var loadMoreFooter: some View {
+    if model.hasMoreItems {
+      HStack {
+        Spacer()
+        if model.isLoadingMore {
+          ProgressView().controlSize(.small)
+        } else {
+          Button("Load older clips…") {
+            Task { await model.loadMore() }
+          }
+          .buttonStyle(.link)
+          .font(.callout)
+        }
+        Spacer()
+      }
+      .padding(.vertical, 8)
     }
   }
 
@@ -343,6 +366,62 @@ struct LibraryView: View {
   private func copyClip(_ clip: ClipSummary) async {
     // Copy failures stay silent here; the inspector surfaces them.
     try? await PasteboardClipCopier { await model.image(for: $0) }.copy(clip)
+  }
+}
+
+/// Inline filter-value completion pills while the user types `type:`, `is:` or `has:`.
+private struct FilterSuggestionBar: View {
+  @Binding var query: String
+
+  private static let valuesByPrefix: [(prefix: String, values: [String])] = [
+    ("type:", ["image", "code", "link", "color", "file", "text"]),
+    ("is:", ["pinned", "favorite"]),
+    ("has:", ["ocr"]),
+  ]
+
+  private var suggestions: [String] {
+    guard !query.isEmpty, !query.hasSuffix(" "),
+      let token = query.split(whereSeparator: \.isWhitespace).last.map(String.init)
+    else { return [] }
+    let lowered = token.lowercased()
+    for (prefix, values) in Self.valuesByPrefix where lowered.hasPrefix(prefix) {
+      let typed = String(lowered.dropFirst(prefix.count))
+      return
+        values
+        .filter { typed.isEmpty || ($0.hasPrefix(typed) && $0 != typed) }
+        .map { prefix + $0 }
+    }
+    return []
+  }
+
+  var body: some View {
+    let matches = suggestions
+    if !matches.isEmpty {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 6) {
+          ForEach(matches, id: \.self) { suggestion in
+            Button(suggestion) { apply(suggestion) }
+              .buttonStyle(.plain)
+              .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+              .foregroundStyle(.primary)
+              .padding(.horizontal, 8)
+              .padding(.vertical, 3)
+              .background(Color.primary.opacity(0.07), in: Capsule())
+          }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+      }
+      .background(.bar)
+      Divider()
+    }
+  }
+
+  private func apply(_ suggestion: String) {
+    var parts = query.split(whereSeparator: \.isWhitespace).map(String.init)
+    if !parts.isEmpty { parts.removeLast() }
+    parts.append(suggestion)
+    query = parts.joined(separator: " ") + " "
   }
 }
 
