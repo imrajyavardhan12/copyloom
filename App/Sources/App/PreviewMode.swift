@@ -23,7 +23,14 @@
   @MainActor
   enum PreviewMode {
     static var isEnabled: Bool {
-      ["1", "live"].contains(ProcessInfo.processInfo.environment["COPYLOOM_PREVIEW"])
+      ["1", "live", "measure"].contains(ProcessInfo.processInfo.environment["COPYLOOM_PREVIEW"])
+    }
+
+    /// `COPYLOOM_PREVIEW=measure` times Quick Paste against the Library
+    /// (ADR 0009 trial) through their real windows on synthetic data, then
+    /// quits. Registers no global shortcuts and never pastes.
+    static var isMeasuring: Bool {
+      ProcessInfo.processInfo.environment["COPYLOOM_PREVIEW"] == "measure"
     }
 
     /// `COPYLOOM_PREVIEW=live` seeds the synthetic store and keeps running, so the real windows
@@ -55,6 +62,11 @@
             try await PreviewFixtures.seed(into: repository)
           }
           applyAppearanceOverride()
+          if isMeasuring {
+            await PreviewMeasure.run(model: model, repository: repository, library: libraryModel)
+            NSApp.terminate(nil)
+            return
+          }
           if isLive {
             log("preview live: ready")
             return
@@ -236,12 +248,16 @@
       if let first = libraryModel.items.first(where: { $0.kind == .text }) {
         libraryModel.select(id: first.id)
       }
+      // As the clipboard surface (ADR 0009 trial): list with a paste target,
+      // cards in the copy-only state.
+      libraryModel.pasteTargetName = "TextEdit"
       await render(
         LibraryView(model: libraryModel).environment(model.pasteQueue),
         size: CGSize(width: 1100, height: 700),
         name: "library-list-\(scheme)", appearance: appearance, in: directory)
 
       // Library, cards density.
+      libraryModel.pasteTargetName = nil
       libraryModel.setDensity(.cards)
       await render(
         LibraryView(model: libraryModel), size: CGSize(width: 1100, height: 700),
@@ -741,6 +757,153 @@
         .draw(at: CGPoint(x: 64, y: size.height / 2 - 64))
       NSGraphicsContext.restoreGraphicsState()
       return rep.representation(using: .png, properties: [:])
+    }
+  }
+  /// Shortcut → first usable result, and typing → updated selection, for
+  /// Quick Paste and the Library as clipboard surface. Wall-clock from the
+  /// call a shortcut makes to the moment the window is key with the right
+  /// results loaded and the first selected. Numbers only on stderr.
+  @MainActor
+  enum PreviewMeasure {
+    static func run(model: AppModel, repository: any ClipRepository, library: LibraryModel) async {
+      let start = Date()
+      var added: [UUID] = []
+      for index in 0..<1_000 {
+        // Three clips carry the typed term, so its results are known.
+        let text = "Synthetic note \(index): " + (index % 400 == 7 ? "zebra crossing" : "filler")
+        if let clip = try? await repository.saveAcceptedText(
+          AcceptedTextClip(
+            id: UUID(), kind: .text, text: text,
+            capturedAt: start.addingTimeInterval(Double(-index - 600) * 60)))
+        {
+          added.append(clip.id)
+        }
+      }
+      await measure(model: model, library: library)
+      // The preview database is shared with the PNG renders: leave it as seeded.
+      for id in added { try? await repository.delete(id: id, at: .now) }
+      _ = try? await repository.purgeDeleted(before: .distantFuture)
+    }
+
+    private static func measure(model: AppModel, library: LibraryModel) async {
+      let (quickPaste, libraryController) = model.measuredSurfaces
+      guard let quickPaste, let libraryController else {
+        PreviewMode.log("measure failed: surfaces unavailable")
+        return
+      }
+      let (quickModel, panel) = quickPaste.measured
+      var samples: [String: [Double]] = [:]
+      var forcedFocus: [String: Int] = [:]
+      // Key without app activation; activation itself needs a real shortcut press.
+      var key: [String: Int] = [:]
+      func record(_ name: String, _ since: ContinuousClock.Instant) {
+        let elapsed = ContinuousClock.now - since
+        samples[name, default: []].append(
+          Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1e3)
+      }
+      for _ in 0..<13 {
+        var began = ContinuousClock.now
+        quickPaste.show(targetApplication: nil)
+        guard
+          await wait({
+            // Usable: on screen, results in, the first selected.
+            panel.isVisible && quickModel.items.count == 100 && quickModel.selectedIndex == 0
+          })
+        else { return fail("quick paste open") }
+        record("quickpaste open", began)
+        if panel.isKeyWindow { key["quickpaste", default: 0] += 1 }
+        // Untimed: let the app's own search focus land before typing.
+        await wait(for: .milliseconds(300)) { panel.firstResponder is NSTextView }
+        if focusSearchIfNeeded(in: panel) { forcedFocus["quickpaste", default: 0] += 1 }
+        type("zebra", into: panel)
+        began = ContinuousClock.now
+        guard await wait({ quickModel.items.count == 3 && quickModel.selectedIndex == 0 }) else {
+          return fail("quick paste typing")
+        }
+        record("quickpaste typing", began)
+        quickPaste.hide()
+
+        began = ContinuousClock.now
+        libraryController.summon(target: nil, canPaste: false)
+        guard
+          await wait({
+            libraryController.measuredWindow?.isVisible == true && library.items.count == 200
+              && library.selectedID == library.items.first?.id && library.section == .history
+          }), let window = libraryController.measuredWindow
+        else { return fail("library open") }
+        record("library open", began)
+        if window.isKeyWindow { key["library", default: 0] += 1 }
+        await wait(for: .milliseconds(300)) { window.firstResponder is NSTextView }
+        if focusSearchIfNeeded(in: window) { forcedFocus["library", default: 0] += 1 }
+        type("zebra", into: window)
+        began = ContinuousClock.now
+        guard
+          await wait({
+            library.items.count == 3 && library.selectedID == library.items.first?.id
+          })
+        else { return fail("library typing") }
+        record("library typing", began)
+        began = ContinuousClock.now
+        await library.search("zebra")
+        record("library search call", began)
+        libraryController.dismiss()
+      }
+      for name in [
+        "quickpaste open", "library open", "quickpaste typing", "library typing",
+        "library search call",
+      ] {
+        // The first round creates the windows: reported apart from the warm ones.
+        guard let all = samples[name], let first = all.first else { continue }
+        let warm = all.dropFirst().sorted()
+        PreviewMode.log(
+          String(
+            format: "measure %@: first=%.1fms warm median=%.1fms max=%.1fms n=%d", name, first,
+            warm[warm.count / 2], warm.last ?? 0, warm.count))
+      }
+      PreviewMode.log(
+        "measure key window: quickpaste=\(key["quickpaste", default: 0])/13 library=\(key["library", default: 0])/13"
+      )
+      PreviewMode.log(
+        "measure search focus given by the harness: quickpaste=\(forcedFocus["quickpaste", default: 0])/13 library=\(forcedFocus["library", default: 0])/13"
+      )
+    }
+
+    /// True when search didn't have focus and the harness had to give it.
+    private static func focusSearchIfNeeded(in window: NSWindow) -> Bool {
+      guard !(window.firstResponder is NSTextView) else { return false }
+      func field(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        return view.subviews.lazy.compactMap(field(in:)).first
+      }
+      if let contentView = window.contentView, let field = field(in: contentView) {
+        window.makeFirstResponder(field)
+      }
+      return true
+    }
+
+    private static func fail(_ step: String) {
+      PreviewMode.log("measure failed: \(step) did not settle")
+    }
+
+    @discardableResult
+    private static func wait(
+      for limit: Duration = .seconds(5), _ condition: () -> Bool
+    ) async -> Bool {
+      let deadline = ContinuousClock.now.advanced(by: limit)
+      while !condition(), ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(1))
+      }
+      return condition()
+    }
+
+    /// Typing, one character at a time, into the focused search field's
+    /// editor: the path a keystroke ends in, without depending on which
+    /// window macOS made key for a process started from a terminal.
+    private static func type(_ text: String, into window: NSWindow) {
+      guard let editor = window.firstResponder as? NSTextView else { return }
+      for character in text {
+        editor.insertText(String(character), replacementRange: editor.selectedRange())
+      }
     }
   }
 #endif

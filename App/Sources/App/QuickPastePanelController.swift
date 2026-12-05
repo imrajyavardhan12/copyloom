@@ -60,6 +60,11 @@ final class QuickPastePanelController {
 
   var isVisible: Bool { panel.isVisible }
 
+  #if DEBUG
+    /// For `COPYLOOM_PREVIEW=measure` only.
+    var measured: (model: QuickPasteModel, window: NSWindow) { (model, panel) }
+  #endif
+
   @discardableResult
   func requestPostEventAccess() -> PasteCoordinator.AccessRequestOutcome {
     pasteCoordinator.requestPostEventAccess()
