@@ -619,6 +619,7 @@ public final class LibraryModel {
     } else {
       items = []
       selectedID = nil
+      hasMoreItems = false
     }
     isLoading = true
     deliveryError = nil
@@ -1265,7 +1266,6 @@ public final class LibraryModel {
     requestGeneration &+= 1
     let generation = requestGeneration
     isLoading = true
-    hasMoreItems = false
     errorMessage = nil
     do {
       let rawItems = try await operation()

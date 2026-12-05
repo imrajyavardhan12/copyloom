@@ -73,6 +73,7 @@ struct LibraryView: View {
       }
       .navigationSplitViewColumnWidth(min: 300, ideal: 400, max: 560)
       .navigationTitle(model.title)
+      .navigationSubtitle(resultCountSubtitle)
       .toolbar {
         Menu {
           Button("New Collection") {
@@ -114,7 +115,7 @@ struct LibraryView: View {
         .pickerStyle(.segmented)
       }
     } detail: {
-      InspectorView(model: model)
+      InspectorView(model: model, highlightTerms: highlightTerms)
     }
     // Search lives in the toolbar: on macOS 26 the toolbar's scroll-edge blur covers a custom
     // header at the top of the column and leaves the field a smudge.
@@ -283,8 +284,25 @@ struct LibraryView: View {
     )
   }
 
+  private var highlightTerms: [String] {
+    query.isEmpty ? [] : LibraryModel.highlightTerms(from: query)
+  }
+
+  private var resultCountSubtitle: String {
+    guard model.errorMessage == nil else { return "" }
+    let count = model.items.count
+    guard count > 0 else { return "" }
+    let suffix = model.hasMoreItems ? "+" : ""
+    let isSearching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    if isSearching {
+      return count == 1 && suffix.isEmpty ? "1 match" : "\(count)\(suffix) matches"
+    }
+    return count == 1 && suffix.isEmpty ? "1 clip" : "\(count)\(suffix) clips"
+  }
+
   @ViewBuilder
   private var contentList: some View {
+    let terms = highlightTerms
     if let errorMessage = model.errorMessage {
       if errorMessage == "Invalid search query",
         !FilterSuggestions.suggestions(for: query).isEmpty
@@ -322,7 +340,8 @@ struct LibraryView: View {
         ) {
           ForEach(model.items) { clip in
             LibraryCard(
-              model: model, clip: clip, isSelected: model.selectedID == clip.id, query: query
+              model: model, clip: clip, isSelected: model.selectedID == clip.id,
+              highlightTerms: terms
             )
             .onTapGesture { model.select(id: clip.id) }
             .contextMenu {
@@ -335,9 +354,14 @@ struct LibraryView: View {
       }
     } else {
       ScrollViewReader { proxy in
-        List(model.items, id: \.id, selection: itemSelection) { clip in
+        List(Array(model.items.enumerated()), id: \.element.id, selection: itemSelection) {
+          index, clip in
           LibraryRow(
-            model: model, clip: clip, isSelected: model.selectedID == clip.id, query: query
+            model: model,
+            clip: clip,
+            isSelected: model.selectedID == clip.id,
+            highlightTerms: terms,
+            shortcutIndex: index < 9 && model.acceptsDelivery ? index + 1 : nil
           )
           .tag(clip.id)
           .listRowSeparator(.hidden)
@@ -681,7 +705,8 @@ private struct LibraryRow: View {
   let model: LibraryModel
   let clip: ClipSummary
   let isSelected: Bool
-  let query: String
+  let highlightTerms: [String]
+  let shortcutIndex: Int?
 
   var body: some View {
     HStack(spacing: 10) {
@@ -691,9 +716,11 @@ private struct LibraryRow: View {
         isSelected: isSelected
       )
       VStack(alignment: .leading, spacing: 3) {
-        Text(highlightedSnippet(ClipSnippet.rowTitle(for: clip), matching: query))
-          .font(.system(size: 13.5, design: clip.kind == .code ? .monospaced : .default))
-          .lineLimit(2)
+        HighlightedText(
+          text: ClipSnippet.rowTitle(for: clip), terms: highlightTerms, emphasize: true
+        )
+        .font(.system(size: 13.5, design: clip.kind == .code ? .monospaced : .default))
+        .lineLimit(2)
         HStack(spacing: 5) {
           SourceAppLabel(source: clip.source, trailingSeparator: true)
           ClipAgeText(date: clip.lastSeenAt)
@@ -715,6 +742,13 @@ private struct LibraryRow: View {
           .foregroundStyle(.secondary)
           .accessibilityLabel("Pinned")
       }
+      if let shortcutIndex {
+        Text("⌘\(shortcutIndex)")
+          .font(.system(size: 10.5, weight: .regular).monospacedDigit())
+          .foregroundStyle(.tertiary)
+          .frame(minWidth: 20, alignment: .trailing)
+          .accessibilityHidden(true)
+      }
     }
     .padding(.vertical, 3)
     .accessibilityElement(children: .combine)
@@ -726,7 +760,7 @@ private struct LibraryCard: View {
   let model: LibraryModel
   let clip: ClipSummary
   let isSelected: Bool
-  let query: String
+  let highlightTerms: [String]
 
   /// One content height for every kind, so grid rows stay aligned.
   private static let contentHeight: CGFloat = 110
@@ -748,8 +782,10 @@ private struct LibraryCard: View {
           .accessibilityLabel("Color, \(String(clip.text.prefix(200)))")
           .accessibilityIdentifier("clip.color.swatch")
       } else {
-        Text(
-          highlightedSnippet(ClipSnippet.rowTitle(for: clip, maxCharacters: 200), matching: query)
+        HighlightedText(
+          text: ClipSnippet.rowTitle(for: clip, maxCharacters: 200),
+          terms: highlightTerms,
+          emphasize: true
         )
         .font(.system(.body, design: clip.kind == .code ? .monospaced : .default))
         .lineLimit(5)
@@ -791,6 +827,7 @@ private struct LibraryCard: View {
 private struct InspectorView: View {
   @Environment(PasteQueueModel.self) private var pasteQueue: PasteQueueModel?
   let model: LibraryModel
+  let highlightTerms: [String]
   @State private var copyError = false
   /// Identity of the clip whose async inspector state below is populated.
   /// Gating reads on `loadedClipID == clip.id` prevents flashing a prior clip's
@@ -1042,7 +1079,7 @@ private struct InspectorView: View {
   private func textCard(_ text: String, monospaced: Bool) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       card {
-        Text(String(text.prefix(Self.textPreviewLimit)))
+        HighlightedText(text: String(text.prefix(Self.textPreviewLimit)), terms: highlightTerms)
           .font(.system(.body, design: monospaced ? .monospaced : .default))
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -1059,15 +1096,21 @@ private struct InspectorView: View {
     VStack(alignment: .leading, spacing: 6) {
       card {
         if loadedClipID == clip.id, let styled = highlightedCodeText {
-          Text(styled)
-            .font(.system(.body, design: .monospaced))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          Text(
+            highlightTerms.isEmpty
+              ? styled
+              : applyingSearchHighlights(to: styled, terms: highlightTerms)
+          )
+          .font(.system(.body, design: .monospaced))
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-          Text(String(clip.text.prefix(Self.textPreviewLimit)))
-            .font(.system(.body, design: .monospaced))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          HighlightedText(
+            text: String(clip.text.prefix(Self.textPreviewLimit)), terms: highlightTerms
+          )
+          .font(.system(.body, design: .monospaced))
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
       if Self.isTruncated(clip.text) {
@@ -1109,7 +1152,7 @@ private struct InspectorView: View {
               .padding(.vertical, 2)
               .background(Color.primary.opacity(0.06), in: Capsule())
 
-              Text(host)
+              HighlightedText(text: host, terms: highlightTerms)
                 .font(.system(size: 13.5, weight: .semibold))
                 .lineLimit(1)
               Spacer(minLength: 4)
@@ -1126,18 +1169,20 @@ private struct InspectorView: View {
             }
 
             if !pathText.isEmpty {
-              Text(pathText)
+              HighlightedText(text: pathText, terms: highlightTerms)
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
                 .textSelection(.enabled)
             }
 
-            Text(String(trimmed.prefix(Self.textPreviewLimit)))
-              .font(.system(size: 12))
-              .foregroundStyle(.primary.opacity(0.85))
-              .textSelection(.enabled)
-              .frame(maxWidth: .infinity, alignment: .leading)
+            HighlightedText(
+              text: String(trimmed.prefix(Self.textPreviewLimit)), terms: highlightTerms
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(.primary.opacity(0.85))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
         HStack(spacing: 14) {
@@ -1355,7 +1400,7 @@ private struct InspectorView: View {
             .buttonStyle(.link)
           }
           card {
-            Text(String(recognized.prefix(4_000)))
+            HighlightedText(text: String(recognized.prefix(4_000)), terms: highlightTerms)
               .font(.system(size: 12.5))
               .textSelection(.enabled)
               .frame(maxWidth: .infinity, alignment: .leading)

@@ -208,23 +208,54 @@ struct CheckerboardBackdrop: View {
   }
 }
 
-/// Highlights case-insensitive matches of plain search terms inside a row snippet.
-nonisolated func highlightedSnippet(_ text: String, matching query: String) -> AttributedString {
-  var attributed = AttributedString(text)
-  let terms = LibraryModel.highlightTerms(from: query)
+/// Applies case- and diacritic-insensitive match highlights onto an existing
+/// `AttributedString` without replacing foreground colors (so syntax tinting
+/// stays intact). Caps highlighted spans to keep long inspector previews fast.
+nonisolated func applyingSearchHighlights(
+  to attributed: AttributedString,
+  terms: [String],
+  emphasize: Bool = false,
+  maxHighlights: Int = 200
+) -> AttributedString {
   guard !terms.isEmpty else { return attributed }
+  var result = attributed
+  var count = 0
   for term in terms {
-    var searchStart = attributed.startIndex
-    while searchStart < attributed.endIndex,
-      let range = attributed[searchStart..<attributed.endIndex].range(
+    guard !term.isEmpty else { continue }
+    var searchStart = result.startIndex
+    while count < maxHighlights,
+      searchStart < result.endIndex,
+      let range = result[searchStart..<result.endIndex].range(
         of: term, options: [.caseInsensitive, .diacriticInsensitive])
     {
-      attributed[range].inlinePresentationIntent = .stronglyEmphasized
-      attributed[range].backgroundColor = Color.accentColor.opacity(0.16)
+      guard !range.isEmpty else { break }
+      if emphasize {
+        result[range].inlinePresentationIntent = .stronglyEmphasized
+      }
+      result[range].backgroundColor = Color.accentColor.opacity(emphasize ? 0.16 : 0.22)
       searchStart = range.upperBound
+      count += 1
+    }
+    if count >= maxHighlights { break }
+  }
+  return result
+}
+
+/// Renders plain `Text` when no search terms are active, avoiding
+/// `AttributedString` overhead during normal browsing, and applies subtle
+/// match highlights when searching.
+struct HighlightedText: View {
+  let text: String
+  let terms: [String]
+  var emphasize: Bool = false
+
+  var body: some View {
+    if terms.isEmpty {
+      Text(text)
+    } else {
+      Text(applyingSearchHighlights(to: AttributedString(text), terms: terms, emphasize: emphasize))
     }
   }
-  return attributed
 }
 
 /// Applies quiet, semantic syntax tinting (ADR 0006 option D) without altering
