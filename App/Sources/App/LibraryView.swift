@@ -292,11 +292,13 @@ struct LibraryView: View {
           spacing: 10
         ) {
           ForEach(model.items) { clip in
-            LibraryCard(model: model, clip: clip, isSelected: model.selectedID == clip.id)
-              .onTapGesture { model.select(id: clip.id) }
-              .contextMenu {
-                clipMenu(clip)
-              }
+            LibraryCard(
+              model: model, clip: clip, isSelected: model.selectedID == clip.id, query: query
+            )
+            .onTapGesture { model.select(id: clip.id) }
+            .contextMenu {
+              clipMenu(clip)
+            }
           }
         }
         .padding(12)
@@ -304,7 +306,7 @@ struct LibraryView: View {
     } else {
       ScrollViewReader { proxy in
         List(model.items, id: \.id, selection: itemSelection) { clip in
-          LibraryRow(model: model, clip: clip)
+          LibraryRow(model: model, clip: clip, query: query)
             .tag(clip.id)
             .listRowSeparator(.hidden)
             .contextMenu {
@@ -350,18 +352,18 @@ private struct SurfaceHint: View {
   let canQueue: Bool
 
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 10) {
       if let error = model.deliveryError {
         Text(error).foregroundStyle(.red)
       } else {
         if let target = model.pasteTargetName {
-          Text("↩ Paste to \(target)").fontWeight(.medium)
-          Text("⌘↩ Copy")
+          KeycapHint(keys: "↩", label: "Paste to \(target)", emphasized: true)
+          KeycapHint(keys: "⌘↩", label: "Copy")
         } else {
-          Text("↩ Copy").fontWeight(.medium)
+          KeycapHint(keys: "↩", label: "Copy", emphasized: true)
         }
-        if canQueue { Text("⇧↩ Queue") }
-        Text("esc Close")
+        if canQueue { KeycapHint(keys: "⇧↩", label: "Queue") }
+        KeycapHint(keys: "esc", label: "Close")
       }
       Spacer(minLength: 0)
     }
@@ -377,6 +379,7 @@ private struct SurfaceHint: View {
 private struct LibraryRow: View {
   let model: LibraryModel
   let clip: ClipSummary
+  let query: String
 
   var body: some View {
     HStack(spacing: 10) {
@@ -386,15 +389,11 @@ private struct LibraryRow: View {
         isSelected: model.selectedID == clip.id
       )
       VStack(alignment: .leading, spacing: 3) {
-        Text(clip.kind == .image ? "Image" : String(clip.text.prefix(120)))
+        Text(highlightedSnippet(ClipSnippet.rowTitle(for: clip), matching: query))
           .font(.system(size: 13.5, design: clip.kind == .code ? .monospaced : .default))
           .lineLimit(2)
-        HStack(spacing: 4) {
-          if let source = clip.source?.applicationName ?? clip.source?.bundleIdentifier {
-            Text(source)
-              .lineLimit(1)
-            Text("·")
-          }
+        HStack(spacing: 5) {
+          SourceAppLabel(source: clip.source, trailingSeparator: true)
           ClipAgeText(date: clip.lastSeenAt)
         }
         .font(.system(size: 11.5))
@@ -425,6 +424,7 @@ private struct LibraryCard: View {
   let model: LibraryModel
   let clip: ClipSummary
   let isSelected: Bool
+  let query: String
 
   /// One content height for every kind, so grid rows stay aligned.
   private static let contentHeight: CGFloat = 110
@@ -446,19 +446,17 @@ private struct LibraryCard: View {
           .accessibilityLabel("Color, \(String(clip.text.prefix(200)))")
           .accessibilityIdentifier("clip.color.swatch")
       } else {
-        Text(String(clip.text.prefix(200)))
-          .font(.system(.body, design: clip.kind == .code ? .monospaced : .default))
-          .lineLimit(5)
-          .frame(
-            maxWidth: .infinity, minHeight: Self.contentHeight, maxHeight: Self.contentHeight,
-            alignment: .topLeading)
+        Text(
+          highlightedSnippet(ClipSnippet.rowTitle(for: clip, maxCharacters: 200), matching: query)
+        )
+        .font(.system(.body, design: clip.kind == .code ? .monospaced : .default))
+        .lineLimit(5)
+        .frame(
+          maxWidth: .infinity, minHeight: Self.contentHeight, maxHeight: Self.contentHeight,
+          alignment: .topLeading)
       }
-      HStack {
-        if let source = clip.source?.applicationName ?? clip.source?.bundleIdentifier {
-          Text(source)
-            .lineLimit(1)
-          Text("·")
-        }
+      HStack(spacing: 5) {
+        SourceAppLabel(source: clip.source, iconSize: 12, trailingSeparator: true)
         ClipAgeText(date: clip.lastSeenAt)
         Spacer()
         if clip.isFavorite {
@@ -570,11 +568,8 @@ private struct InspectorView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text(clip.kind.displayName)
           .font(.system(size: 17, weight: .semibold))
-        HStack(spacing: 4) {
-          if let source = clip.source?.applicationName ?? clip.source?.bundleIdentifier {
-            Text(source)
-            Text("·")
-          }
+        HStack(spacing: 5) {
+          SourceAppLabel(source: clip.source, iconSize: 14, trailingSeparator: true)
           ClipAgeText(date: clip.lastSeenAt, style: .spoken)
         }
         .font(.system(size: 12.5))

@@ -340,8 +340,8 @@ private struct IgnoredAppRow: View {
   var body: some View {
     HStack(spacing: 10) {
       Group {
-        if let location {
-          Image(nsImage: NSWorkspace.shared.icon(forFile: location.path))
+        if let icon = AppIconCache.icon(forBundleIdentifier: bundleID) {
+          Image(nsImage: icon)
             .resizable()
         } else {
           Image(systemName: "app.dashed")

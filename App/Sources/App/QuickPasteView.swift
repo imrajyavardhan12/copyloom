@@ -96,15 +96,16 @@ struct QuickPasteView: View {
                 model: model,
                 clip: clip,
                 index: index,
-                isSelected: model.selectedIndex == index
+                isSelected: model.selectedIndex == index,
+                query: query
               )
               .id(clip.id)
               .contentShape(Rectangle())
-              .onTapGesture {
-                model.select(index: index)
-              }
               .onTapGesture(count: 2) {
                 Task { await model.activate(index: index) }
+              }
+              .onTapGesture {
+                model.select(index: index)
               }
             }
           }
@@ -126,28 +127,26 @@ struct QuickPasteView: View {
   }
 
   private var footer: some View {
-    HStack(spacing: 16) {
-      Text("↵ Paste")
-      Text("⌘↵ Copy only")
+    HStack(spacing: 12) {
+      KeycapHint(keys: "↩", label: "Paste", emphasized: true)
+      KeycapHint(keys: "⌘↩", label: "Copy")
       if let queued = model.pasteQueue?.count, queued > 0 {
-        Text("\(queued) queued · ⌃⌥V pastes next")
+        Text("\(queued) queued · ⌃⌥V")
           .monospacedDigit()
           .accessibilityLabel(
             "\(queued) \(queued == 1 ? "clip" : "clips") in the Paste Queue. Control-Option-V pastes the next one."
           )
       }
       Spacer()
-      Group {
-        Text("⇧↵ Queue")
-        Text("⌘P Pin")
-        Text("⌘F Favorite")
-        Text("⌥⌫ Delete")
-      }
+      KeycapHint(keys: "⇧↩", label: "Queue")
+      KeycapHint(keys: "⌘P", label: "Pin")
+      KeycapHint(keys: "⌘F", label: "Favorite")
+      KeycapHint(keys: "⌥⌫", label: "Delete")
     }
     .font(.system(size: 11.5))
     .foregroundStyle(.secondary)
-    .padding(.horizontal, 20)
-    .frame(height: 34)
+    .padding(.horizontal, 18)
+    .frame(height: 36)
   }
 }
 
@@ -156,6 +155,7 @@ private struct QuickPasteRow: View {
   let clip: ClipSummary
   let index: Int
   let isSelected: Bool
+  let query: String
 
   var body: some View {
     HStack(spacing: 12) {
@@ -166,15 +166,15 @@ private struct QuickPasteRow: View {
       )
 
       VStack(alignment: .leading, spacing: 4) {
-        Text(rowTitle)
-          .font(.system(size: 14, weight: .regular))
+        Text(highlightedSnippet(ClipSnippet.rowTitle(for: clip), matching: query))
+          .font(
+            .system(size: 14, weight: .regular, design: clip.kind == .code ? .monospaced : .default)
+          )
           .lineLimit(2)
           .frame(maxWidth: .infinity, alignment: .leading)
 
         HStack(spacing: 6) {
-          if let source = clip.source?.applicationName ?? clip.source?.bundleIdentifier {
-            Text(source)
-          }
+          SourceAppLabel(source: clip.source)
           ClipAgeText(date: clip.lastSeenAt)
           if clip.copyCount > 1 {
             Text("Copied \(clip.copyCount)×")
@@ -218,18 +218,11 @@ private struct QuickPasteRow: View {
     .accessibilityAddTraits(isSelected ? [.isSelected] : [])
   }
 
-  private var rowTitle: String {
-    if clip.kind == .image { return "Image" }
-    return clip.text.replacingOccurrences(of: "\n", with: " ")
-  }
-
   private var accessibilityLabel: String {
     let source = clip.source?.applicationName ?? clip.source?.bundleIdentifier ?? "unknown app"
-    if clip.kind == .image {
-      let prefix = clip.isFavorite ? "Favorite " : ""
-      return "\(prefix)image from \(source)"
-    }
     let prefix = clip.isFavorite ? "Favorite " : ""
-    return "\(prefix)\(clip.kind.displayName) from \(source): \(clip.text)"
+    if clip.kind == .image { return "\(prefix)image from \(source)" }
+    return
+      "\(prefix)\(clip.kind.displayName) from \(source): \(ClipSnippet.rowTitle(for: clip, maxCharacters: 240))"
   }
 }

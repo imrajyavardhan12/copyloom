@@ -114,3 +114,93 @@ extension Color {
       opacity: components.alpha)
   }
 }
+
+/// Process-lifetime cache of macOS application icons keyed by bundle ID,
+/// avoiding LaunchServices lookups inside SwiftUI `body`.
+@MainActor
+enum AppIconCache {
+  private static var cache: [String: NSImage?] = [:]
+
+  static func icon(forBundleIdentifier bundleID: String?) -> NSImage? {
+    guard let bundleID, !bundleID.isEmpty else { return nil }
+    let key = bundleID.lowercased()
+    if let cached = cache[key] { return cached }
+    let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map {
+      NSWorkspace.shared.icon(forFile: $0.path)
+    }
+    cache[key] = icon
+    return icon
+  }
+}
+
+/// Source application icon + display name, shared by list rows, cards and the inspector.
+struct SourceAppLabel: View {
+  let source: ClipSource?
+  var iconSize: CGFloat = 13
+  var trailingSeparator = false
+
+  var body: some View {
+    if let name = source?.applicationName ?? source?.bundleIdentifier {
+      HStack(spacing: 4) {
+        if let icon = AppIconCache.icon(forBundleIdentifier: source?.bundleIdentifier) {
+          Image(nsImage: icon)
+            .resizable()
+            .frame(width: iconSize, height: iconSize)
+            .accessibilityHidden(true)
+        }
+        Text(name)
+          .lineLimit(1)
+        if trailingSeparator {
+          Text("·")
+        }
+      }
+    }
+  }
+}
+
+/// Quiet rounded keycap + label for shortcut footers.
+struct KeycapHint: View {
+  let keys: String
+  let label: String
+  var emphasized = false
+
+  var body: some View {
+    HStack(spacing: 4) {
+      Text(keys)
+        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+        .foregroundStyle(emphasized ? Color.primary : Color.secondary)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 1.5)
+        .background(
+          Color.primary.opacity(emphasized ? 0.1 : 0.06),
+          in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+        )
+        .overlay {
+          RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .strokeBorder(ClipStyle.hairline, lineWidth: 0.5)
+        }
+      Text(label)
+        .fontWeight(emphasized ? .medium : .regular)
+        .foregroundStyle(emphasized ? Color.primary : Color.secondary)
+    }
+  }
+}
+
+/// Highlights case-insensitive matches of plain search terms inside a row snippet.
+func highlightedSnippet(_ text: String, matching query: String) -> AttributedString {
+  var attributed = AttributedString(text)
+  let terms = ClipSnippet.highlightTerms(from: query)
+  guard !terms.isEmpty else { return attributed }
+  for term in terms {
+    var searchStart = attributed.startIndex
+    while searchStart < attributed.endIndex,
+      let range = attributed[searchStart..<attributed.endIndex].range(
+        of: term, options: [.caseInsensitive, .diacriticInsensitive])
+    {
+      attributed[range].inlinePresentationIntent = .stronglyEmphasized
+      attributed[range].backgroundColor = Color.accentColor.opacity(0.16)
+      searchStart = range.upperBound
+    }
+  }
+  return attributed
+}
