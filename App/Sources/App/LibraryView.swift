@@ -71,8 +71,8 @@ struct LibraryView: View {
       }
     } content: {
       VStack(spacing: 0) {
-        FilterSuggestionBar(query: $query)
         contentList
+        FilterSuggestionBar(query: $query)
         if model.acceptsDelivery {
           SurfaceHint(model: model, pasteQueue: pasteQueue)
         }
@@ -270,12 +270,23 @@ struct LibraryView: View {
   @ViewBuilder
   private var contentList: some View {
     if let errorMessage = model.errorMessage {
-      ContentUnavailableView(
-        "Library unavailable",
-        systemImage: "exclamationmark.magnifyingglass",
-        description: Text(errorMessage)
-      )
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      if errorMessage == "Invalid search query",
+        !FilterSuggestionBar.suggestions(for: query).isEmpty
+      {
+        ContentUnavailableView(
+          "Choose a filter",
+          systemImage: "line.3.horizontal.decrease.circle",
+          description: Text("Pick a suggestion below or keep typing.")
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ContentUnavailableView(
+          "Library unavailable",
+          systemImage: "exclamationmark.magnifyingglass",
+          description: Text(errorMessage)
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
     } else if model.items.isEmpty && !model.isLoading {
       ContentUnavailableView(
         query.isEmpty ? "No clips here yet" : "No matches",
@@ -379,12 +390,12 @@ private struct FilterSuggestionBar: View {
     ("has:", ["ocr"]),
   ]
 
-  private var suggestions: [String] {
+  static func suggestions(for query: String) -> [String] {
     guard !query.isEmpty, !query.hasSuffix(" "),
       let token = query.split(whereSeparator: \.isWhitespace).last.map(String.init)
     else { return [] }
     let lowered = token.lowercased()
-    for (prefix, values) in Self.valuesByPrefix where lowered.hasPrefix(prefix) {
+    for (prefix, values) in valuesByPrefix where lowered.hasPrefix(prefix) {
       let typed = String(lowered.dropFirst(prefix.count))
       return
         values
@@ -395,25 +406,28 @@ private struct FilterSuggestionBar: View {
   }
 
   var body: some View {
-    let matches = suggestions
+    let matches = Self.suggestions(for: query)
     if !matches.isEmpty {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 6) {
-          ForEach(matches, id: \.self) { suggestion in
-            Button(suggestion) { apply(suggestion) }
-              .buttonStyle(.plain)
-              .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-              .foregroundStyle(.primary)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 3)
-              .background(Color.primary.opacity(0.07), in: Capsule())
+      VStack(spacing: 0) {
+        Divider()
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
+            ForEach(matches, id: \.self) { suggestion in
+              Button(suggestion) { apply(suggestion) }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.primary.opacity(0.07), in: Capsule())
+            }
           }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 6)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(.bar)
       }
-      .background(.bar)
-      Divider()
     }
   }
 
