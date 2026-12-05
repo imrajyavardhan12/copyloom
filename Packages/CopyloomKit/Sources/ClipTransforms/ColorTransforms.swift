@@ -8,6 +8,9 @@ public struct ClipColorComponents: Equatable, Sendable {
   public let green: Double
   public let blue: Double
   public let alpha: Double
+  public let hex: String
+  public let rgb: String
+  public let hsl: String
 
   public init?(text: String) {
     guard let color = ColorLiteral(text) else { return nil }
@@ -15,6 +18,14 @@ public struct ClipColorComponents: Equatable, Sendable {
     green = Double(color.green) / 255
     blue = Double(color.blue) / 255
     alpha = color.alpha
+    hex = ColorTransforms.render(color, as: .hex)
+    rgb = ColorTransforms.render(color, as: .rgb)
+    hsl = ColorTransforms.render(color, as: .hsl)
+  }
+
+  /// True when white text has stronger contrast over this swatch than black text.
+  public var prefersLightForeground: Bool {
+    (0.2126 * red + 0.7152 * green + 0.0722 * blue) < 0.5
   }
 }
 
@@ -48,7 +59,7 @@ enum ColorTransforms {
 
   // MARK: - Rendering
 
-  private static func render(_ color: ColorLiteral, as target: ColorLiteral.Format) -> String {
+  static func render(_ color: ColorLiteral, as target: ColorLiteral.Format) -> String {
     let opaque = color.alpha >= 1
     switch target {
     case .hex:

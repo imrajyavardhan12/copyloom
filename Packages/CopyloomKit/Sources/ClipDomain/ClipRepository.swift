@@ -82,6 +82,10 @@ public protocol ClipRepository: Sendable {
   /// (every non-image clip, or a clip whose job was cleaned up on delete).
   func ocrJob(for id: UUID) async throws -> OCRJobInfo?
 
+  /// Indexed OCR text for a live image clip, or nil when unscanned,
+  /// quarantined (withheld), empty, or deleted.
+  func ocrText(for id: UUID) async throws -> String?
+
   /// Oldest pending job over live clips, or nil when the queue is drained.
   /// Crash-resumable: unclaimed rows stay pending across restarts.
   func claimNextPendingOCRJob() async throws -> ClaimedOCRJob?
@@ -111,6 +115,7 @@ public protocol ClipRepository: Sendable {
 // The GRDB repository overrides every method below with real storage.
 extension ClipRepository {
   public func ocrJob(for id: UUID) async throws -> OCRJobInfo? { nil }
+  public func ocrText(for id: UUID) async throws -> String? { nil }
   public func claimNextPendingOCRJob() async throws -> ClaimedOCRJob? { nil }
   public func pendingOCRJobCount() async throws -> Int { 0 }
   public func markOCRIndexed(clipID: UUID, text: String, at date: Date) async throws {}

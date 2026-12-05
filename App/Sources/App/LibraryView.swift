@@ -1,5 +1,6 @@
 import AppKit
 import ClipDomain
+import ClipTransforms
 import LibraryFeature
 import QuickPasteFeature
 import SwiftUI
@@ -493,6 +494,9 @@ private struct InspectorView: View {
   @State private var previewImage: NSImage?
   @State private var previewFailed = false
   @State private var attachmentInfo: ClipAttachment?
+  @State private var ocrText: String?
+  @State private var copiedTag: String?
+  @State private var copiedResetTask: Task<Void, Never>?
 
   /// Longest text rendered inline. A clip can be megabytes; laying all of it
   /// out would stall the window. Copy always uses the full text.
@@ -542,15 +546,30 @@ private struct InspectorView: View {
         previewImage = nil
         previewFailed = false
         attachmentInfo = nil
+        ocrText = nil
+        copiedTag = nil
         copyError = false
         guard clip.kind == .image else { return }
         let image = await model.loadPreview(for: clip)
         guard !Task.isCancelled, model.selectedID == clip.id else { return }
         let info = try? await model.attachmentMeta(for: clip.id)
+        let recognized = await model.ocrText(for: clip.id)
         guard !Task.isCancelled, model.selectedID == clip.id else { return }
         previewImage = image
         previewFailed = image == nil
         attachmentInfo = info
+        ocrText = recognized
+      }
+      .onChange(of: model.selectedOCRStatus) { _, status in
+        guard clip.kind == .image else { return }
+        if status == .indexed {
+          Task {
+            let recognized = await model.ocrText(for: clip.id)
+            if model.selectedID == clip.id { ocrText = recognized }
+          }
+        } else if status == .withheld {
+          ocrText = nil
+        }
       }
     } else {
       ContentUnavailableView(
@@ -614,7 +633,9 @@ private struct InspectorView: View {
       colorPreview(for: clip)
     case .file:
       fileCard(for: clip)
-    case .text, .code, .link:
+    case .link:
+      linkCard(for: clip)
+    case .text, .code:
       textCard(clip.text, monospaced: clip.kind == .code)
     }
   }
@@ -646,33 +667,114 @@ private struct InspectorView: View {
   }
 
   @ViewBuilder
+  private func linkCard(for clip: ClipSummary) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      textCard(clip.text, monospaced: false)
+      if let url = URL(string: clip.text.trimmingCharacters(in: .whitespacesAndNewlines)),
+        let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme)
+      {
+        Button {
+          NSWorkspace.shared.open(url)
+        } label: {
+          Label("Open in Browser", systemImage: "arrow.up.right.square")
+        }
+        .buttonStyle(.link)
+      }
+    }
+  }
+
+  @ViewBuilder
   private func colorPreview(for clip: ClipSummary) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      if let swatch = Color(clipColor: clip.text) {
+      if let components = ClipColorComponents(text: clip.text) {
+        let swatch = Color(
+          .sRGB, red: components.red, green: components.green, blue: components.blue,
+          opacity: components.alpha)
+        let foreground: Color = components.prefersLightForeground ? .white : .black
         RoundedRectangle(cornerRadius: 10, style: .continuous)
           .fill(swatch)
           .frame(height: 96)
+          .overlay(alignment: .bottomLeading) {
+            Text("Aa · \(components.hex.uppercased())")
+              .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+              .foregroundStyle(foreground.opacity(0.9))
+              .padding(10)
+          }
           .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
               .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
           }
           .accessibilityLabel("Color swatch")
-      }
-      card {
-        Text(clip.text)
-          .font(.system(.body, design: .monospaced))
-          .textSelection(.enabled)
+
+        VStack(alignment: .leading, spacing: 6) {
+          colorCopyRow(label: "HEX", value: components.hex)
+          colorCopyRow(label: "RGB", value: components.rgb)
+          colorCopyRow(label: "HSL", value: components.hsl)
+        }
+      } else {
+        card {
+          Text(clip.text)
+            .font(.system(.body, design: .monospaced))
+            .textSelection(.enabled)
+        }
       }
     }
   }
 
+  private func colorCopyRow(label: String, value: String) -> some View {
+    let copied = copiedTag == label
+    return Button {
+      copyInline(value, tag: label)
+    } label: {
+      HStack(spacing: 8) {
+        Text(label)
+          .font(.system(size: 10.5, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .frame(width: 28, alignment: .leading)
+        Text(value)
+          .font(.system(size: 12.5, design: .monospaced))
+          .foregroundStyle(.primary)
+          .lineLimit(1)
+        Spacer()
+        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+          .font(.system(size: 11))
+          .foregroundStyle(copied ? Color.green : Color.secondary)
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+      .background(
+        Color.primary.opacity(0.04),
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help("Copy \(label)")
+  }
+
   private func fileCard(for clip: ClipSummary) -> some View {
-    let path = (clip.text as NSString).expandingTildeInPath
+    let firstLine =
+      clip.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? clip.text
+    let path = (firstLine as NSString).expandingTildeInPath
+    let exists = FileManager.default.fileExists(atPath: path)
     return VStack(alignment: .leading, spacing: 8) {
       card {
-        Text(clip.text)
-          .font(.system(.body, design: .monospaced))
-          .textSelection(.enabled)
+        HStack(alignment: .top, spacing: 10) {
+          if exists {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+              .resizable()
+              .frame(width: 32, height: 32)
+              .accessibilityHidden(true)
+          }
+          VStack(alignment: .leading, spacing: 4) {
+            Text(ClipSnippet.rowTitle(for: clip))
+              .font(.system(size: 13.5, weight: .medium))
+            Text(clip.text)
+              .font(.system(.caption, design: .monospaced))
+              .foregroundStyle(.secondary)
+              .textSelection(.enabled)
+          }
+        }
       }
       Button {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -680,38 +782,82 @@ private struct InspectorView: View {
         Label("Reveal in Finder", systemImage: "folder")
       }
       .buttonStyle(.link)
-      .disabled(!FileManager.default.fileExists(atPath: path))
+      .disabled(!exists)
     }
   }
 
   @ViewBuilder
   private var imagePreview: some View {
-    if let previewImage {
-      Image(nsImage: previewImage)
-        .resizable()
-        .scaledToFit()
-        .frame(maxHeight: 380)
-        .clipShape(RoundedRectangle(cornerRadius: ClipStyle.cardRadius, style: .continuous))
-        .overlay {
-          RoundedRectangle(cornerRadius: ClipStyle.cardRadius, style: .continuous)
-            .strokeBorder(ClipStyle.hairline, lineWidth: 1)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityLabel("Image preview")
-    } else {
-      RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .fill(Color.secondary.opacity(0.1))
-        .frame(height: 180)
-        .overlay {
-          if previewFailed {
-            Label("Preview unavailable", systemImage: "photo.badge.exclamationmark")
-              .font(.callout)
+    VStack(alignment: .leading, spacing: 10) {
+      if let previewImage {
+        Image(nsImage: previewImage)
+          .resizable()
+          .scaledToFit()
+          .frame(maxHeight: 380)
+          .background { CheckerboardBackdrop() }
+          .clipShape(RoundedRectangle(cornerRadius: ClipStyle.cardRadius, style: .continuous))
+          .overlay {
+            RoundedRectangle(cornerRadius: ClipStyle.cardRadius, style: .continuous)
+              .strokeBorder(ClipStyle.hairline, lineWidth: 1)
+          }
+          .frame(maxWidth: .infinity)
+          .accessibilityLabel("Image preview")
+      } else {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .fill(Color.secondary.opacity(0.1))
+          .frame(height: 180)
+          .overlay {
+            if previewFailed {
+              Label("Preview unavailable", systemImage: "photo.badge.exclamationmark")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            } else {
+              ProgressView()
+                .controlSize(.small)
+            }
+          }
+      }
+      if let ocrText {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            Text("Text in Image")
+              .font(.system(size: 12, weight: .medium))
               .foregroundStyle(.secondary)
-          } else {
-            ProgressView()
-              .controlSize(.small)
+            Spacer()
+            Button {
+              copyInline(ocrText, tag: "ocr")
+            } label: {
+              Label(
+                copiedTag == "ocr" ? "Copied" : "Copy Text",
+                systemImage: copiedTag == "ocr" ? "checkmark" : "doc.on.doc"
+              )
+              .font(.caption)
+            }
+            .buttonStyle(.link)
+          }
+          card {
+            Text(String(ocrText.prefix(4_000)))
+              .font(.system(size: 12.5))
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
           }
         }
+      }
+    }
+  }
+
+  private func copyInline(_ text: String, tag: String) {
+    copyError = false
+    do {
+      try PasteboardClipCopier { _ in nil }.copyText(text, sourceBundleID: nil)
+      copiedTag = tag
+      copiedResetTask?.cancel()
+      copiedResetTask = Task {
+        try? await Task.sleep(for: .seconds(1.2))
+        if !Task.isCancelled, copiedTag == tag { copiedTag = nil }
+      }
+    } catch {
+      copyError = true
     }
   }
 

@@ -82,6 +82,7 @@ struct OCRSearchTests {
     let flagged = try await database.repository.search(
       SearchQuery(text: [], filters: [.hasOCR]), limit: 20)
     #expect(flagged.map(\.id) == [imageID])
+    #expect(try await database.repository.ocrText(for: imageID) == "harbor sunset lighthouse")
   }
 
   @Test("quarantine withholds text from search while the clip stays findable")
@@ -109,6 +110,7 @@ struct OCRSearchTests {
     let flagged = try await database.repository.search(
       SearchQuery(text: [], filters: [.hasOCR]), limit: 20)
     #expect(flagged.isEmpty)
+    #expect(try await database.repository.ocrText(for: imageID) == nil)
 
     // Pixels stay, and metadata filters still resolve the clip.
     #expect(try await database.repository.attachmentData(for: imageID) == bytes)
@@ -132,6 +134,7 @@ struct OCRSearchTests {
     let flagged = try await database.repository.search(
       SearchQuery(text: [], filters: [.hasOCR]), limit: 20)
     #expect(flagged.isEmpty)
+    #expect(try await database.repository.ocrText(for: imageID) == nil)
     let byType = try await database.repository.search(
       SearchQuery(text: [], filters: [.contentType(.image)]), limit: 20)
     #expect(byType.map(\.id) == [imageID])
@@ -156,6 +159,7 @@ struct OCRSearchTests {
     let flagged = try await database.repository.search(
       SearchQuery(text: [], filters: [.hasOCR]), limit: 20)
     #expect(flagged.isEmpty)
+    #expect(try await database.repository.ocrText(for: imageID) == nil)
   }
 
   @Test("duplicate image bytes keep the existing OCR state")

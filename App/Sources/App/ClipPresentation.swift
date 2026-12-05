@@ -186,6 +186,27 @@ struct KeycapHint: View {
   }
 }
 
+/// Subtle checkerboard behind images so transparent PNGs stay legible in both appearances.
+struct CheckerboardBackdrop: View {
+  var tileSize: CGFloat = 8
+
+  var body: some View {
+    Canvas { context, size in
+      let cols = Int(ceil(size.width / tileSize))
+      let rows = Int(ceil(size.height / tileSize))
+      let tint = GraphicsContext.Shading.color(.primary.opacity(0.05))
+      for row in 0..<rows {
+        for col in 0..<cols where (row + col).isMultiple(of: 2) {
+          let rect = CGRect(
+            x: CGFloat(col) * tileSize, y: CGFloat(row) * tileSize,
+            width: tileSize, height: tileSize)
+          context.fill(Path(rect), with: tint)
+        }
+      }
+    }
+  }
+}
+
 /// Highlights case-insensitive matches of plain search terms inside a row snippet.
 func highlightedSnippet(_ text: String, matching query: String) -> AttributedString {
   var attributed = AttributedString(text)

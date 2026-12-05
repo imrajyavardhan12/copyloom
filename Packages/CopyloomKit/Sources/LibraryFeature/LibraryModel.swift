@@ -1003,6 +1003,10 @@ public final class LibraryModel {
     try await repository.attachment(for: id)
   }
 
+  public func ocrText(for id: UUID) async -> String? {
+    try? await repository.ocrText(for: id)
+  }
+
   public func loadThumbnail(for clip: ClipSummary) async -> NSImage? {
     guard clip.kind == .image else { return nil }
     let key = clip.id as NSUUID

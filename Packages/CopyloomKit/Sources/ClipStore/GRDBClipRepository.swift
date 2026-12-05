@@ -855,6 +855,31 @@ struct GRDBClipRepository: ClipRepository, Sendable {
     }
   }
 
+  func ocrText(for id: UUID) async throws -> String? {
+    try await pool.read { database in
+      guard
+        let text = try String.fetchOne(
+          database,
+          sql: """
+            SELECT d.ocr
+            FROM clips c
+            JOIN search_documents d ON d.clip_id = c.id
+            JOIN image_ocr_jobs j ON j.clip_id = c.id
+            WHERE c.uuid = ?
+              AND c.deleted_at IS NULL
+              AND j.status = ?
+              AND d.ocr <> ''
+            """,
+          arguments: [id.uuidString.lowercased(), OCRJobStatus.indexed.rawValue]
+        ),
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      else {
+        return nil
+      }
+      return text
+    }
+  }
+
   func claimNextPendingOCRJob() async throws -> ClaimedOCRJob? {
     try await pool.read { database in
       guard

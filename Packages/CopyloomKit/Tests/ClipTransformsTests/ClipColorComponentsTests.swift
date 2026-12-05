@@ -14,6 +14,10 @@ struct ClipColorComponentsTests {
       #expect(color.green == 0)
       #expect(color.blue == 0)
       #expect(color.alpha == 1)
+      #expect(color.hex == "#ff0000")
+      #expect(color.rgb == "rgb(255, 0, 0)")
+      #expect(color.hsl == "hsl(0, 100%, 50%)")
+      #expect(color.prefersLightForeground)
     }
   }
 
