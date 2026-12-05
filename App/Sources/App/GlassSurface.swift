@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 extension View {
@@ -10,6 +11,87 @@ extension View {
   /// `glassEffect`, so the glass branch compiles only when the compiler knows it.
   func glassSurface(cornerRadius: CGFloat) -> some View {
     modifier(GlassSurface(cornerRadius: cornerRadius))
+  }
+}
+
+/// Calm, non-activating Liquid Glass pill for headless shortcuts (Paste Next,
+/// Queue, Ignore Next Copy, sensitive skip). Carries fixed text and an SF Symbol
+/// only—never clip content.
+@MainActor
+final class ToastHUD {
+  private var panel: NSPanel?
+  private var dismissTask: Task<Void, Never>?
+
+  func show(_ message: String, symbol: String, duration: Duration = .milliseconds(1_400)) {
+    dismissTask?.cancel()
+    let panel = ensurePanel()
+    let pill = ToastPillView(symbol: symbol, message: message)
+    let hosting = NSHostingView(rootView: pill)
+    let size = hosting.fittingSize
+    panel.setContentSize(size)
+    panel.contentView = hosting
+    position(panel)
+    panel.alphaValue = 1
+    panel.orderFrontRegardless()
+
+    dismissTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: duration)
+      guard !Task.isCancelled else { return }
+      self?.hide()
+    }
+  }
+
+  func hide() {
+    dismissTask?.cancel()
+    dismissTask = nil
+    panel?.orderOut(nil)
+  }
+
+  private func ensurePanel() -> NSPanel {
+    if let panel { return panel }
+    let panel = NSPanel(
+      contentRect: NSRect(x: 0, y: 0, width: 220, height: 36),
+      styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.ignoresMouseEvents = true
+    panel.isReleasedWhenClosed = false
+    panel.level = .statusBar
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    self.panel = panel
+    return panel
+  }
+
+  private func position(_ panel: NSPanel) {
+    let mouse = NSEvent.mouseLocation
+    let screen =
+      NSScreen.screens.first { $0.frame.contains(mouse) }
+      ?? NSScreen.main
+      ?? NSScreen.screens.first
+    guard let frame = screen?.visibleFrame else { return }
+    panel.setFrameOrigin(
+      NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.minY + 48))
+  }
+}
+
+private struct ToastPillView: View {
+  let symbol: String
+  let message: String
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: symbol)
+        .font(.system(size: 13, weight: .medium))
+        .foregroundStyle(.secondary)
+      Text(message)
+        .font(.system(size: 13, weight: .medium))
+        .lineLimit(1)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 9)
+    .glassSurface(cornerRadius: 18)
   }
 }
 

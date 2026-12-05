@@ -23,6 +23,11 @@ struct PasteQueueValueTests {
     queue.advance()
     #expect(queue.remaining == [b, a])
 
+    queue.remove(at: 1)
+    #expect(queue.remaining == [b])
+    queue.remove(at: 5)
+    #expect(queue.remaining == [b])
+
     queue.clear()
     #expect(queue.isEmpty)
     queue.advance()

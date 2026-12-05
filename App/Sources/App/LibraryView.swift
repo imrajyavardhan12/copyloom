@@ -73,7 +73,7 @@ struct LibraryView: View {
       VStack(spacing: 0) {
         contentList
         if model.acceptsDelivery {
-          SurfaceHint(model: model, canQueue: pasteQueue != nil)
+          SurfaceHint(model: model, pasteQueue: pasteQueue)
         }
       }
       .navigationSplitViewColumnWidth(min: 300, ideal: 400, max: 560)
@@ -347,10 +347,12 @@ struct LibraryView: View {
 }
 
 /// What Return does, under the results, while the Library is the
-/// clipboard surface (ADR 0009 trial). It names the app a paste goes to.
+/// clipboard surface (ADR 0009). Names the app a paste goes to and exposes
+/// an interactive Paste Queue tray whenever items are queued.
 private struct SurfaceHint: View {
   let model: LibraryModel
-  let canQueue: Bool
+  let pasteQueue: PasteQueueModel?
+  @State private var showingQueue = false
 
   var body: some View {
     HStack(spacing: 10) {
@@ -363,10 +365,35 @@ private struct SurfaceHint: View {
         } else {
           KeycapHint(keys: "↩", label: "Copy", emphasized: true)
         }
-        if canQueue { KeycapHint(keys: "⇧↩", label: "Queue") }
+        if pasteQueue != nil { KeycapHint(keys: "⇧↩", label: "Queue") }
         KeycapHint(keys: "esc", label: "Close")
       }
       Spacer(minLength: 0)
+      if let pasteQueue, pasteQueue.count > 0 {
+        Button {
+          showingQueue.toggle()
+        } label: {
+          HStack(spacing: 5) {
+            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+              .font(.system(size: 10.5))
+            Text("\(pasteQueue.count) queued")
+              .monospacedDigit()
+          }
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(.primary)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 3)
+          .background(
+            Color.primary.opacity(0.08),
+            in: Capsule()
+          )
+        }
+        .buttonStyle(.plain)
+        .help("Inspect queued clips · ⌃⌥V pastes next")
+        .popover(isPresented: $showingQueue, arrowEdge: .top) {
+          PasteQueuePopover(pasteQueue: pasteQueue)
+        }
+      }
     }
     .font(.system(size: 11.5))
     .foregroundStyle(.secondary)
@@ -374,6 +401,84 @@ private struct SurfaceHint: View {
     .padding(.horizontal, 14)
     .padding(.vertical, 7)
     .background(.bar)
+  }
+}
+
+private struct PasteQueuePopover: View {
+  let pasteQueue: PasteQueueModel
+  @State private var resolved: [UUID: ClipSummary] = [:]
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("Paste Queue")
+          .font(.system(size: 13, weight: .semibold))
+        Spacer()
+        KeycapHint(keys: "⌃⌥V", label: "Paste Next")
+      }
+      Divider()
+      if pasteQueue.queue.remaining.isEmpty {
+        Text("Queue is empty.")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .padding(.vertical, 8)
+      } else {
+        ScrollView {
+          VStack(spacing: 4) {
+            ForEach(Array(pasteQueue.queue.remaining.enumerated()), id: \.offset) { index, id in
+              HStack(spacing: 8) {
+                Text("\(index + 1)")
+                  .font(.system(size: 11, weight: .medium).monospacedDigit())
+                  .foregroundStyle(.secondary)
+                  .frame(width: 16, alignment: .trailing)
+                Text(
+                  resolved[id].map { ClipSnippet.rowTitle(for: $0, maxCharacters: 60) }
+                    ?? "Queued clip"
+                )
+                .font(.system(size: 12.5))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                  pasteQueue.remove(at: index)
+                } label: {
+                  Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Remove item \(index + 1) from queue")
+              }
+              .padding(.horizontal, 6)
+              .padding(.vertical, 4)
+              .background(
+                Color.primary.opacity(index == 0 ? 0.06 : 0),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+          }
+        }
+        .frame(maxHeight: 220)
+        Divider()
+        HStack {
+          Spacer()
+          Button("Clear Queue", role: .destructive) {
+            pasteQueue.clear()
+          }
+          .buttonStyle(.link)
+          .font(.caption)
+        }
+      }
+    }
+    .padding(12)
+    .frame(width: 300)
+    .task(id: pasteQueue.queue.remaining) {
+      var loaded: [UUID: ClipSummary] = [:]
+      for id in Set(pasteQueue.queue.remaining) {
+        if let clip = await pasteQueue.clip(id: id) { loaded[id] = clip }
+      }
+      resolved = loaded
+    }
   }
 }
 

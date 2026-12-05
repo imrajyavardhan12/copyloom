@@ -237,17 +237,23 @@ This is a real AeroSpace observation, not a native full-screen or Spaces
 result: L9 (full screen in its own Space) is still pending, as are L1–L5,
 L7, L8 and L10–L13, and F1–F9.
 
-## Panel experiment (2026-12-05): manual gate pending
+## Panel experiment (2026-12-05): AeroSpace P1/P3/P4 passed
 
 The question: can the same Library appear where the person is, take the
 first typed character, and deliver or dismiss without a workspace round
-trip? In Debug builds the clipboard surface is now hosted in a
-non-activating panel with Quick Paste's behaviour (floating level, on every
-Space, key without activating Copyloom). The sidebar, list and cards,
-inspector, editing and queue are the same `LibraryView`. Release's Library
-stays a normal window. One constant,
-`LibraryWindowController.hostsClipboardSurfaceInPanel`, set to `false`,
-restores the activating-window trial exactly.
+trip? In Debug builds the clipboard surface is hosted in a non-activating
+panel with Quick Paste's behaviour (floating level, on every Space, key
+without activating Copyloom). The sidebar, list and cards, inspector,
+editing and queue are the same `LibraryView`. Release's standalone Library
+stays a normal window.
+
+Live AeroSpace verification (2026-12-05, signed Debug build `1f0d31a`):
+
+- **P1 (Workspace 1 / Brave Browser):** `⌃⌘V` opened `History` (`frontmost = false`), workspace stayed `1`, `aerospace list-windows --all` did not tile or bind the panel, and typing `"copyloom"` landed every character from character 1 in the search field.
+- **P3 (Workspace 3 / Rex, after Workspace 1 created the panel):** `⌃⌘V` opened `History` on Workspace `3` with no jump back to Workspace `1`.
+- **P4 (Escape):** cleared search then closed the panel with no workspace switch.
+- **Live latency (`/usr/bin/log`, `count=3`):** cold `summon-ready` `500.45 ms`; warm `196.48 ms` / `199.54 ms`.
+- **Remaining manual checks:** `P2` (Return auto-paste), `P5` (mid-paste app switch), and `P6` (sheets/tags/IME). Following the P1/P3/P4 pass, the unused activating-window branches in `LibraryWindowController` were removed.
 
 Paste safety with the panel:
 

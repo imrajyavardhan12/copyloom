@@ -25,6 +25,12 @@ public struct PasteQueue: Equatable, Sendable {
     remaining.removeFirst()
   }
 
+  /// Drops one queued item by position, ignoring out-of-range indices.
+  public mutating func remove(at index: Int) {
+    guard remaining.indices.contains(index) else { return }
+    remaining.remove(at: index)
+  }
+
   public mutating func clear() {
     remaining.removeAll()
   }
@@ -104,6 +110,17 @@ public final class PasteQueueModel {
 
   public func add(_ id: UUID) {
     queue.add(id)
+  }
+
+  public func remove(at index: Int) {
+    guard queue.remaining.indices.contains(index) else { return }
+    queue.remove(at: index)
+    if index == 0 { generation &+= 1 }
+  }
+
+  /// Live clip for a queued ID, or nil when deleted/expired; never holds content in the queue.
+  public func clip(id: UUID) async -> ClipSummary? {
+    try? await repository.clip(id: id)
   }
 
   public func clear() {
