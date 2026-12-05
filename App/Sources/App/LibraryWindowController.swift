@@ -274,6 +274,24 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       syncTypedQuery()
       Task { await model.activateSelected(mode: mode) }
       return true
+    case kVK_ANSI_K where modifiers.contains(.command):
+      if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
+        NotificationCenter.default.post(name: .openTransformPalette, object: nil)
+      }
+      return true
+    case kVK_Tab
+    where modifiers.isDisjoint(with: [.command, .option, .control, .shift]) && search != nil:
+      guard let field = searchField(in: window),
+        let first = FilterSuggestions.suggestions(for: field.stringValue).first
+      else {
+        return false
+      }
+      let completed = FilterSuggestions.applying(first, to: field.stringValue)
+      field.stringValue = completed
+      search?.setSelectedRange(NSRange(location: completed.utf16.count, length: 0))
+      model.updateQuery(completed)
+      NotificationCenter.default.post(name: .applySearchQuery, object: completed)
+      return true
     case kVK_ANSI_F where modifiers.contains(.command) && modifiers.contains(.shift):
       if let id = model.selectedID { Task { await model.toggleFavorite(id: id) } }
       return true

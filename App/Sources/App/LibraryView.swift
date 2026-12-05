@@ -66,6 +66,14 @@ struct LibraryView: View {
         sheetName = collection.name
         sheet = .renameCollection(id)
       }
+      .onReceive(NotificationCenter.default.publisher(for: .applySearchQuery)) { note in
+        if let text = note.object as? String { query = text }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .openTransformPalette)) { _ in
+        if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
+          sheet = .transformPalette
+        }
+      }
       .sheet(item: $sheet) { kind in
         sheetView(kind)
       }
@@ -231,6 +239,8 @@ struct LibraryView: View {
           if model.errorMessage == nil { sheet = nil }
         }
       }
+    case .transformPalette:
+      TransformPaletteSheet(model: model)
     }
   }
   @ViewBuilder
@@ -274,7 +284,7 @@ struct LibraryView: View {
   private var contentList: some View {
     if let errorMessage = model.errorMessage {
       if errorMessage == "Invalid search query",
-        !FilterSuggestionBar.suggestions(for: query).isEmpty
+        !FilterSuggestions.suggestions(for: query).isEmpty
       {
         ContentUnavailableView(
           "Choose a filter",
@@ -385,10 +395,8 @@ struct LibraryView: View {
   }
 }
 
-/// Inline filter-value completion pills while the user types `type:`, `is:` or `has:`.
-private struct FilterSuggestionBar: View {
-  @Binding var query: String
-
+/// Inline filter-value completions while typing `type:`, `is:` or `has:`.
+enum FilterSuggestions {
   private static let valuesByPrefix: [(prefix: String, values: [String])] = [
     ("type:", ["image", "code", "link", "color", "file", "text"]),
     ("is:", ["pinned", "favorite"]),
@@ -410,21 +418,43 @@ private struct FilterSuggestionBar: View {
     return []
   }
 
+  static func applying(_ suggestion: String, to query: String) -> String {
+    var parts = query.split(whereSeparator: \.isWhitespace).map(String.init)
+    if !parts.isEmpty { parts.removeLast() }
+    parts.append(suggestion)
+    return parts.joined(separator: " ") + " "
+  }
+}
+
+private struct FilterSuggestionBar: View {
+  @Binding var query: String
+
   var body: some View {
-    let matches = Self.suggestions(for: query)
+    let matches = FilterSuggestions.suggestions(for: query)
     if !matches.isEmpty {
       VStack(spacing: 0) {
         Divider()
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 6) {
-            ForEach(matches, id: \.self) { suggestion in
-              Button(suggestion) { apply(suggestion) }
-                .buttonStyle(.plain)
+            ForEach(Array(matches.enumerated()), id: \.element) { index, suggestion in
+              Button {
+                query = FilterSuggestions.applying(suggestion, to: query)
+              } label: {
+                HStack(spacing: 4) {
+                  Text(suggestion)
+                  if index == 0 {
+                    Text("⇥")
+                      .font(.system(size: 10))
+                      .foregroundStyle(.secondary)
+                  }
+                }
                 .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Color.primary.opacity(0.07), in: Capsule())
+                .background(Color.primary.opacity(index == 0 ? 0.11 : 0.07), in: Capsule())
+              }
+              .buttonStyle(.plain)
             }
           }
           .padding(.horizontal, 12)
@@ -434,13 +464,6 @@ private struct FilterSuggestionBar: View {
         .background(.bar)
       }
     }
-  }
-
-  private func apply(_ suggestion: String) {
-    var parts = query.split(whereSeparator: \.isWhitespace).map(String.init)
-    if !parts.isEmpty { parts.removeLast() }
-    parts.append(suggestion)
-    query = parts.joined(separator: " ") + " "
   }
 }
 
@@ -1189,6 +1212,7 @@ private struct InspectorView: View {
       }
       .menuStyle(.borderlessButton)
       .fixedSize()
+      .help("Transform clip text (⌘K)")
       .accessibilityLabel("Transform clip text")
     }
   }
@@ -1328,6 +1352,7 @@ private enum LibrarySheet: Identifiable, Hashable {
   case renameCollection(UUID)
   case newSmart
   case renameSmart(UUID)
+  case transformPalette
 
   var id: String {
     switch self {
@@ -1335,7 +1360,112 @@ private enum LibrarySheet: Identifiable, Hashable {
     case .renameCollection(let id): "rename-collection-\(id.uuidString)"
     case .newSmart: "new-smart"
     case .renameSmart(let id): "rename-smart-\(id.uuidString)"
+    case .transformPalette: "transform-palette"
     }
+  }
+}
+
+private struct TransformPaletteSheet: View {
+  let model: LibraryModel
+  @State private var filter = ""
+  @State private var selectedIndex = 0
+  @FocusState private var filterFocused: Bool
+  @Environment(\.dismiss) private var dismiss
+
+  private var filtered: [any ClipTransform] {
+    guard let clip = model.selectedClip else { return [] }
+    let all = model.transforms(for: clip)
+    let trimmed = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return all }
+    return all.filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
+  }
+
+  var body: some View {
+    let items = filtered
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Image(systemName: "wand.and.stars")
+          .foregroundStyle(.secondary)
+        TextField("Transform selected clip…", text: $filter)
+          .textFieldStyle(.plain)
+          .focused($filterFocused)
+          .onSubmit { runSelected(items) }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 8)
+      .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+
+      if items.isEmpty {
+        Text("No matching transforms")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .center)
+          .padding(.vertical, 16)
+      } else {
+        ScrollView {
+          VStack(spacing: 2) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, transform in
+              Button {
+                model.previewTransform(id: transform.id)
+                dismiss()
+              } label: {
+                HStack {
+                  Text(transform.title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                  Spacer()
+                  if index == selectedIndex {
+                    Text("↩")
+                      .font(.system(size: 11))
+                      .foregroundStyle(.secondary)
+                  }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                  index == selectedIndex ? Color.accentColor.opacity(0.16) : Color.clear,
+                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+        .frame(maxHeight: 240)
+      }
+
+      HStack {
+        KeycapHint(keys: "↑↓", label: "Select")
+        KeycapHint(keys: "↩", label: "Preview")
+        Spacer()
+        Button("Close") { dismiss() }
+          .keyboardShortcut(.cancelAction)
+          .buttonStyle(.borderless)
+      }
+      .font(.caption)
+      .foregroundStyle(.secondary)
+    }
+    .padding(14)
+    .frame(width: 340)
+    .onAppear { filterFocused = true }
+    .onChange(of: filter) { _, _ in selectedIndex = 0 }
+    .onKeyPress(.upArrow) {
+      guard !items.isEmpty else { return .ignored }
+      selectedIndex = max(selectedIndex - 1, 0)
+      return .handled
+    }
+    .onKeyPress(.downArrow) {
+      guard !items.isEmpty else { return .ignored }
+      selectedIndex = min(selectedIndex + 1, items.count - 1)
+      return .handled
+    }
+  }
+
+  private func runSelected(_ items: [any ClipTransform]) {
+    guard items.indices.contains(selectedIndex) else { return }
+    model.previewTransform(id: items[selectedIndex].id)
+    dismiss()
   }
 }
 
@@ -1644,4 +1774,8 @@ extension OSLog {
 extension Notification.Name {
   fileprivate static let editCollection = Notification.Name(
     "io.github.imrajyavardhan12.copyloom.editCollection")
+  static let applySearchQuery = Notification.Name(
+    "io.github.imrajyavardhan12.copyloom.applySearchQuery")
+  static let openTransformPalette = Notification.Name(
+    "io.github.imrajyavardhan12.copyloom.openTransformPalette")
 }
