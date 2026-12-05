@@ -688,6 +688,42 @@ struct LibraryModelTests {
     #expect(surface.model.selectedID == first.id)
   }
 
+  @Test("scheduled delete can be undone without deleting from the repository")
+  func scheduledDeleteUndoRestoresClip() async {
+    let first = summary(kind: .text, text: "one")
+    let second = summary(kind: .text, text: "two")
+    let surface = makeSurface([first, second])
+    await surface.model.summon().value
+
+    await surface.model.scheduleDelete(id: first.id, timeout: .seconds(60))
+    #expect(surface.model.items.map(\.id) == [second.id])
+    #expect(surface.model.selectedID == second.id)
+    #expect(surface.model.pendingDelete?.clip.id == first.id)
+    #expect(await surface.repository.deletedIDs().isEmpty)
+
+    surface.model.undoPendingDelete()
+    #expect(surface.model.pendingDelete == nil)
+    #expect(surface.model.items.map(\.id) == [first.id, second.id])
+    #expect(surface.model.selectedID == first.id)
+    #expect(await surface.repository.deletedIDs().isEmpty)
+  }
+
+  @Test("scheduling a second delete commits the first immediately")
+  func secondScheduledDeleteCommitsFirst() async {
+    let first = summary(kind: .text, text: "one")
+    let second = summary(kind: .text, text: "two")
+    let surface = makeSurface([first, second])
+    await surface.model.summon().value
+
+    await surface.model.scheduleDelete(id: first.id, timeout: .seconds(60))
+    await surface.model.scheduleDelete(id: second.id, timeout: .seconds(60))
+    #expect(await surface.repository.deletedIDs() == [first.id])
+
+    await surface.model.commitPendingDelete()
+    #expect(await surface.repository.deletedIDs() == [first.id, second.id])
+    #expect(surface.model.pendingDelete == nil)
+  }
+
   @Test(
     "Return right after typing delivers the typed query's result, never the old selection",
     arguments: [ClipDeliveryMode.primary, .copyOnly])

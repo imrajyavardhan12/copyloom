@@ -158,6 +158,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   }
 
   func shutdown() {
+    model.cancelPendingDeleteTimer()
     if let workspaceObserver {
       NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
     }
@@ -273,8 +274,22 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       syncTypedQuery()
       Task { await model.activateSelected(mode: mode) }
       return true
+    case kVK_ANSI_F where modifiers.contains(.command) && modifiers.contains(.shift):
+      if let id = model.selectedID { Task { await model.toggleFavorite(id: id) } }
+      return true
     case kVK_ANSI_F where modifiers.contains(.command):
       focusSearch(in: window)
+      return true
+    case kVK_ANSI_P where modifiers.contains(.command):
+      if let id = model.selectedID { Task { await model.togglePin(id: id) } }
+      return true
+    case kVK_Delete where modifiers.contains(.command) || modifiers.contains(.option):
+      if let id = model.selectedID { Task { await model.scheduleDelete(id: id) } }
+      return true
+    case kVK_ANSI_Z
+    where modifiers.contains(.command) && !modifiers.contains(.shift)
+      && model.pendingDelete != nil && (search == nil || search?.string.isEmpty == true):
+      model.undoPendingDelete()
       return true
     case kVK_ANSI_LeftBracket where modifiers.contains(.command):
       Task { await model.cycleSection(by: -1) }

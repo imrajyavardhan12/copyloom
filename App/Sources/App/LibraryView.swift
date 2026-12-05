@@ -73,6 +73,9 @@ struct LibraryView: View {
       VStack(spacing: 0) {
         contentList
         FilterSuggestionBar(query: $query)
+        if model.pendingDelete != nil {
+          UndoDeleteBar(model: model)
+        }
         if model.acceptsDelivery {
           SurfaceHint(model: model, pasteQueue: pasteQueue)
         }
@@ -256,7 +259,7 @@ struct LibraryView: View {
     }
     Divider()
     Button("Delete", role: .destructive) {
-      Task { await model.delete(id: clip.id) }
+      Task { await model.scheduleDelete(id: clip.id) }
     }
   }
 
@@ -438,6 +441,34 @@ private struct FilterSuggestionBar: View {
     if !parts.isEmpty { parts.removeLast() }
     parts.append(suggestion)
     query = parts.joined(separator: " ") + " "
+  }
+}
+
+private struct UndoDeleteBar: View {
+  let model: LibraryModel
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Divider()
+      HStack(spacing: 8) {
+        Image(systemName: "trash")
+          .font(.system(size: 11.5))
+          .foregroundStyle(.secondary)
+        Text("Clip deleted")
+          .font(.system(size: 12))
+          .foregroundStyle(.secondary)
+        Spacer()
+        Button {
+          model.undoPendingDelete()
+        } label: {
+          KeycapHint(keys: "⌘Z", label: "Undo")
+        }
+        .buttonStyle(.borderless)
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 6)
+      .background(.bar)
+    }
   }
 }
 
@@ -1120,7 +1151,7 @@ private struct InspectorView: View {
       }
       Spacer()
       Button(role: .destructive) {
-        Task { await model.delete(id: clip.id) }
+        Task { await model.scheduleDelete(id: clip.id) }
       } label: {
         Label("Delete", systemImage: "trash")
       }

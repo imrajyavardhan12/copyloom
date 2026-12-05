@@ -195,6 +195,11 @@ public struct TransformPreview: Equatable, Sendable {
   public let output: String
 }
 
+public struct PendingDelete: Equatable, Sendable {
+  public let clip: ClipSummary
+  public let index: Int
+}
+
 @MainActor
 @Observable
 public final class LibraryModel {
@@ -235,6 +240,8 @@ public final class LibraryModel {
   public var pasteTargetName: String?
   /// Fixed text when the last delivery failed; never clip content.
   public private(set) var deliveryError: String?
+  /// Clip awaiting deferred deletion during the Undo window.
+  public private(set) var pendingDelete: PendingDelete?
   /// Bumped when a summon or a new scope replaces the typed query on the
   /// clipboard surface, so the view clears its search field.
   public private(set) var searchClearRevision = 0
@@ -256,6 +263,7 @@ public final class LibraryModel {
   @ObservationIgnored private let libraryImporter: ImportAction?
   @ObservationIgnored private var importTask: Task<LibraryImportSummary, Error>?
   @ObservationIgnored private var pendingImport: URL?
+  @ObservationIgnored private var pendingDeleteTask: Task<Void, Never>?
   // Same lazy-thumbnail shape as Quick Paste's model; the two converge when
   // a shared integration module lands (see ADR-0005).
   @ObservationIgnored private let thumbnails = NSCache<NSUUID, NSImage>()
@@ -755,16 +763,70 @@ public final class LibraryModel {
   public func delete(id: UUID) async {
     do {
       try await repository.delete(id: id, at: now())
-      let index = items.firstIndex(where: { $0.id == id })
-      items.removeAll(where: { $0.id == id })
-      if selectedID == id {
-        // As the clipboard surface, Return always has a clip: the neighbour.
-        select(
-          id: acceptsDelivery && !items.isEmpty ? items[min(index ?? 0, items.count - 1)].id : nil)
-      }
+      removeItemFromList(id: id)
       errorMessage = nil
     } catch {
       errorMessage = "Unable to delete the clip"
+    }
+  }
+
+  /// Removes the clip from the list immediately and defers the repository
+  /// delete for `timeout` so the user can press ⌘Z / Undo without losing
+  /// tags, collections, FTS, or OCR state.
+  public func scheduleDelete(id: UUID, timeout: Duration = .seconds(5)) async {
+    if pendingDelete != nil {
+      await commitPendingDelete()
+    }
+    guard let index = items.firstIndex(where: { $0.id == id }) else {
+      await delete(id: id)
+      return
+    }
+    let clip = items[index]
+    removeItemFromList(id: id)
+    pendingDelete = PendingDelete(clip: clip, index: index)
+    pendingDeleteTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: timeout)
+      guard !Task.isCancelled else { return }
+      await self?.commitPendingDelete()
+    }
+  }
+
+  public func undoPendingDelete() {
+    pendingDeleteTask?.cancel()
+    pendingDeleteTask = nil
+    guard let pending = pendingDelete else { return }
+    pendingDelete = nil
+    if !items.contains(where: { $0.id == pending.clip.id }) {
+      items.insert(pending.clip, at: min(pending.index, items.count))
+    }
+    select(id: pending.clip.id)
+  }
+
+  public func commitPendingDelete() async {
+    pendingDeleteTask?.cancel()
+    pendingDeleteTask = nil
+    guard let pending = pendingDelete else { return }
+    pendingDelete = nil
+    do {
+      try await repository.delete(id: pending.clip.id, at: now())
+      errorMessage = nil
+    } catch {
+      errorMessage = "Unable to delete the clip"
+    }
+  }
+
+  public func cancelPendingDeleteTimer() {
+    pendingDeleteTask?.cancel()
+    pendingDeleteTask = nil
+  }
+
+  private func removeItemFromList(id: UUID) {
+    let index = items.firstIndex(where: { $0.id == id })
+    items.removeAll(where: { $0.id == id })
+    if selectedID == id {
+      // As the clipboard surface, Return always has a clip: the neighbour.
+      select(
+        id: acceptsDelivery && !items.isEmpty ? items[min(index ?? 0, items.count - 1)].id : nil)
     }
   }
 
@@ -1080,7 +1142,8 @@ public final class LibraryModel {
       let page = try await loader(offset)
       guard generation == requestGeneration else { return }
       let seen = Set(items.map(\.id))
-      items.append(contentsOf: page.filter { !seen.contains($0.id) })
+      let excludedID = pendingDelete?.clip.id
+      items.append(contentsOf: page.filter { !seen.contains($0.id) && $0.id != excludedID })
       hasMoreItems = page.count == Self.pageSize
     } catch {
       guard generation == requestGeneration else { return }
@@ -1143,10 +1206,12 @@ public final class LibraryModel {
     hasMoreItems = false
     errorMessage = nil
     do {
-      let newItems = try await operation()
+      let rawItems = try await operation()
       guard generation == requestGeneration else { return }
+      let excludedID = pendingDelete?.clip.id
+      let newItems = excludedID.map { id in rawItems.filter { $0.id != id } } ?? rawItems
       items = newItems
-      hasMoreItems = newItems.count == Self.pageSize
+      hasMoreItems = rawItems.count == Self.pageSize
       if let selectedID, !newItems.contains(where: { $0.id == selectedID }) {
         self.selectedID = nil
       }
