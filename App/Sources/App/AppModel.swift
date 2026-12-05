@@ -42,6 +42,7 @@ final class AppModel {
   @ObservationIgnored private var collectModeHotKey: GlobalHotKey?
   @ObservationIgnored private var ocrTask: Task<Void, Never>?
   @ObservationIgnored private var permissionWatch: Task<Void, Never>?
+  @ObservationIgnored private var prewarmTask: Task<Void, Never>?
   @ObservationIgnored private var notificationObservers:
     [(center: NotificationCenter, token: any NSObjectProtocol)] = []
   /// Numbers each permission read, so one that finishes late can't replace a newer answer.
@@ -149,7 +150,8 @@ final class AppModel {
         onStatus: { [weak self] in self?.lastEventText = $0 },
         mayHandBack: { [weak self] in self?.libraryWindowController?.mayHandBack() ?? false })
       self.libraryWindowController = LibraryWindowController(
-        model: libraryModel, pasteQueue: pasteQueue, pasteCoordinator: libraryCoordinator)
+        model: libraryModel, pasteQueue: pasteQueue, pasteCoordinator: libraryCoordinator,
+        onToggleCollectMode: { [weak self] in self?.toggleCollectMode() })
       // M3 slice 4: serial background OCR over stored images. Idle
       // priority, cancellable, crash-resumable via image_ocr_jobs; the
       // 5 s poll also picks up captures made after launch within seconds.
@@ -171,7 +173,7 @@ final class AppModel {
           globalHotKey = try GlobalHotKey(
             keyCode: kVK_ANSI_V, modifiers: cmdKey | controlKey,
             identifier: GlobalHotKey.quickPasteIdentifier
-          ) { [weak self] in self?.toggleQuickPaste() }
+          ) { [weak self] in self?.toggleLibrary() }
         } catch {
           lastEventText = "The ⌃⌘V shortcut is unavailable; use the Copyloom menu."
         }
@@ -181,7 +183,7 @@ final class AppModel {
           libraryHotKey = try GlobalHotKey(
             keyCode: kVK_ANSI_L, modifiers: cmdKey | controlKey,
             identifier: GlobalHotKey.libraryIdentifier
-          ) { [weak self] in self?.openLibrary() }
+          ) { [weak self] in self?.toggleLibrary() }
         } catch {
           lastEventText =
             (lastEventText.map { $0 + " " } ?? "")
@@ -223,8 +225,9 @@ final class AppModel {
       refreshClipCount()
       if !isPreview {
         runRetentionCleanup()
-        Task { @MainActor [weak self] in
+        prewarmTask = Task { @MainActor [weak self] in
           try? await Task.sleep(for: .milliseconds(400))
+          guard !Task.isCancelled else { return }
           self?.libraryWindowController?.prewarm()
         }
       }
@@ -386,7 +389,7 @@ final class AppModel {
     if read == accessReadCount, access != postEventAccess {
       postEventAccess = access
     }
-    return access
+    return postEventAccess
   }
 
   /// macOS says nothing when Accessibility is switched, so while the person
@@ -478,7 +481,7 @@ final class AppModel {
     }
   }
 
-  func toggleQuickPaste() {
+  func toggleLibrary() {
     guard let library = libraryWindowController else { return }
     summonLibrary(library, target: NSWorkspace.shared.frontmostApplication, toggles: true)
   }
@@ -507,10 +510,6 @@ final class AppModel {
         library.updatePasteAvailability(canPaste: access == .granted)
       }
     }
-  }
-
-  func openLibrary() {
-    toggleQuickPaste()
   }
 
   /// Pastes the next Paste Queue item into the frontmost app (⌃⌥V or the
@@ -635,6 +634,8 @@ final class AppModel {
     ocrTask = nil
     permissionWatch?.cancel()
     permissionWatch = nil
+    prewarmTask?.cancel()
+    prewarmTask = nil
     for (center, token) in notificationObservers {
       center.removeObserver(token)
     }
@@ -642,6 +643,7 @@ final class AppModel {
     monitor?.stop()
     toastHUD.hide()
     libraryWindowController?.shutdown()
+    libraryWindowController = nil
     globalHotKey = nil
     libraryHotKey = nil
     pasteNextHotKey = nil

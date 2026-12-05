@@ -33,6 +33,11 @@ final class ToastHUD {
     position(panel)
     panel.alphaValue = 1
     panel.orderFrontRegardless()
+    NSAccessibility.post(
+      element: NSApp as Any,
+      notification: .announcementRequested,
+      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+    )
 
     dismissTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: duration)

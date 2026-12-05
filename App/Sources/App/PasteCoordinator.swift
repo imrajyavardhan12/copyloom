@@ -100,8 +100,13 @@ final class PasteCoordinator: ClipDelivering {
       return
     }
 
-    try PasteKeystroke.postCommandV()
-    onStatus(mode == .plainText ? "Pasted as plain text." : "Pasted into the original application.")
+    do {
+      try PasteKeystroke.postCommandV()
+      onStatus(
+        mode == .plainText ? "Pasted as plain text." : "Pasted into the original application.")
+    } catch {
+      onStatus("Copied; could not send Command-V.")
+    }
   }
 
   /// What came of asking for Accessibility.

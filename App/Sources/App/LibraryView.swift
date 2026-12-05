@@ -10,6 +10,7 @@ import os
 
 struct LibraryView: View {
   @Bindable var model: LibraryModel
+  var onToggleCollectMode: (() -> Void)? = nil
   @Environment(PasteQueueModel.self) private var pasteQueue: PasteQueueModel?
   @State private var query = ""
   @State private var sheet: LibrarySheet?
@@ -58,26 +59,6 @@ struct LibraryView: View {
         }
       }
       .navigationSplitViewColumnWidth(min: 170, ideal: 210, max: 280)
-      .onReceive(NotificationCenter.default.publisher(for: .editCollection)) { note in
-        guard let id = note.object as? UUID,
-          let collection = model.collections.first(where: { $0.id == id })
-        else {
-          return
-        }
-        sheetName = collection.name
-        sheet = .renameCollection(id)
-      }
-      .onReceive(NotificationCenter.default.publisher(for: .applySearchQuery)) { note in
-        if let text = note.object as? String { query = text }
-      }
-      .onReceive(NotificationCenter.default.publisher(for: .openTransformPalette)) { _ in
-        if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
-          sheet = .transformPalette
-        }
-      }
-      .sheet(item: $sheet) { kind in
-        sheetView(kind)
-      }
     } content: {
       VStack(spacing: 0) {
         contentList
@@ -86,7 +67,8 @@ struct LibraryView: View {
           UndoDeleteBar(model: model)
         }
         if model.acceptsDelivery {
-          SurfaceHint(model: model, pasteQueue: pasteQueue)
+          SurfaceHint(
+            model: model, pasteQueue: pasteQueue, onToggleCollectMode: onToggleCollectMode)
         }
       }
       .navigationSplitViewColumnWidth(min: 300, ideal: 400, max: 560)
@@ -137,6 +119,26 @@ struct LibraryView: View {
     // Search lives in the toolbar: on macOS 26 the toolbar's scroll-edge blur covers a custom
     // header at the top of the column and leaves the field a smudge.
     .searchable(text: $query, placement: .toolbar, prompt: "Search clips")
+    .onReceive(NotificationCenter.default.publisher(for: .editCollection)) { note in
+      guard let id = note.object as? UUID,
+        let collection = model.collections.first(where: { $0.id == id })
+      else {
+        return
+      }
+      sheetName = collection.name
+      sheet = .renameCollection(id)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .applySearchQuery)) { note in
+      if let text = note.object as? String { query = text }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .openTransformPalette)) { _ in
+      if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
+        sheet = .transformPalette
+      }
+    }
+    .sheet(item: $sheet) { kind in
+      sheetView(kind)
+    }
     .task {
       await model.refresh()
       await model.refreshCollections()
@@ -502,7 +504,13 @@ private struct UndoDeleteBar: View {
 private struct SurfaceHint: View {
   let model: LibraryModel
   let pasteQueue: PasteQueueModel?
+  let onToggleCollectMode: (() -> Void)?
   @State private var showingQueue = false
+
+  private var showsQueuePill: Bool {
+    guard let pasteQueue else { return false }
+    return pasteQueue.count > 0 || pasteQueue.isCollecting
+  }
 
   var body: some View {
     HStack(spacing: 10) {
@@ -519,7 +527,7 @@ private struct SurfaceHint: View {
         KeycapHint(keys: "esc", label: "Close")
       }
       Spacer(minLength: 0)
-      if let pasteQueue, pasteQueue.count > 0 || pasteQueue.isCollecting {
+      if let pasteQueue, showsQueuePill {
         Button {
           showingQueue.toggle()
         } label: {
@@ -555,7 +563,7 @@ private struct SurfaceHint: View {
             : "Inspect queued clips · ⌃⌥V pastes next"
         )
         .popover(isPresented: $showingQueue, arrowEdge: .top) {
-          PasteQueuePopover(pasteQueue: pasteQueue)
+          PasteQueuePopover(pasteQueue: pasteQueue, onToggleCollectMode: onToggleCollectMode)
         }
       }
     }
@@ -565,11 +573,15 @@ private struct SurfaceHint: View {
     .padding(.horizontal, 14)
     .padding(.vertical, 7)
     .background(.bar)
+    .onChange(of: showsQueuePill) { _, visible in
+      if !visible { showingQueue = false }
+    }
   }
 }
 
 private struct PasteQueuePopover: View {
   let pasteQueue: PasteQueueModel
+  let onToggleCollectMode: (() -> Void)?
   @State private var resolved: [UUID: ClipSummary] = [:]
 
   var body: some View {
@@ -582,10 +594,14 @@ private struct PasteQueuePopover: View {
       }
       Divider()
       if pasteQueue.queue.remaining.isEmpty {
-        Text("Queue is empty.")
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .padding(.vertical, 8)
+        Text(
+          pasteQueue.isCollecting
+            ? "Waiting for your next copy…"
+            : "Queue is empty."
+        )
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 8)
       } else {
         ScrollView {
           VStack(spacing: 4) {
@@ -623,24 +639,24 @@ private struct PasteQueuePopover: View {
           }
         }
         .frame(maxHeight: 220)
-        Divider()
-        if pasteQueue.collectSkippedCount > 0 {
-          let count = pasteQueue.collectSkippedCount
-          Text("\(count) \(count == 1 ? "copy" : "copies") skipped by privacy rules")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        HStack {
+      }
+      Divider()
+      if pasteQueue.collectSkippedCount > 0 {
+        let count = pasteQueue.collectSkippedCount
+        Text("\(count) \(count == 1 ? "copy" : "copies") skipped by privacy rules")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      HStack {
+        if let onToggleCollectMode {
           Button(pasteQueue.isCollecting ? "Stop Collecting" : "Collect Copies") {
-            if pasteQueue.isCollecting {
-              pasteQueue.stopCollecting()
-            } else {
-              pasteQueue.startCollecting()
-            }
+            onToggleCollectMode()
           }
           .buttonStyle(.link)
           .font(.caption)
-          Spacer()
+        }
+        Spacer()
+        if !pasteQueue.queue.remaining.isEmpty {
           Button("Clear Queue", role: .destructive) {
             pasteQueue.clear()
           }
@@ -776,15 +792,22 @@ private struct InspectorView: View {
   @Environment(PasteQueueModel.self) private var pasteQueue: PasteQueueModel?
   let model: LibraryModel
   @State private var copyError = false
+  /// Identity of the clip whose async inspector state below is populated.
+  /// Gating reads on `loadedClipID == clip.id` prevents flashing a prior clip's
+  /// code, thumbnail, image, or OCR text on selection changes.
+  @State private var loadedClipID: UUID?
   @State private var previewImage: NSImage?
   @State private var previewFailed = false
   @State private var attachmentInfo: ClipAttachment?
   @State private var ocrText: String?
   @State private var copiedTag: String?
   @State private var copiedResetTask: Task<Void, Never>?
-  @State private var codeHighlight: CodeHighlightResult = .none
-  @State private var highlightedPreviewText: String = ""
+  @State private var highlightedCodeText: AttributedString?
+  @State private var detectedCodeLanguage: CodeLanguage?
   @State private var fileThumbnail: NSImage?
+  @State private var fileExists = false
+  @State private var fileSize: Int64?
+  @State private var fileFallbackIcon: NSImage?
 
   /// Longest text rendered inline. A clip can be megabytes; laying all of it
   /// out would stall the window. Copy always uses the full text.
@@ -831,42 +854,79 @@ private struct InspectorView: View {
       }
       .task(id: clip.id) { @MainActor in
         guard !Task.isCancelled, model.selectedID == clip.id else { return }
+        loadedClipID = nil
         previewImage = nil
         previewFailed = false
         attachmentInfo = nil
         ocrText = nil
         copiedTag = nil
         copyError = false
-        codeHighlight = .none
-        highlightedPreviewText = ""
+        highlightedCodeText = nil
+        detectedCodeLanguage = nil
         fileThumbnail = nil
+        fileExists = false
+        fileSize = nil
+        fileFallbackIcon = nil
         if clip.kind == .code {
           let previewText = String(clip.text.prefix(Self.textPreviewLimit))
           let limit = Self.textPreviewLimit
-          let result = await Task.detached(priority: .userInitiated) {
-            LightweightCodeHighlighter().highlight(previewText, maxCharacters: limit)
-          }.value
+          let highlightTask = Task.detached(priority: .userInitiated) {
+            let result = LightweightCodeHighlighter().highlight(previewText, maxCharacters: limit)
+            guard !Task.isCancelled else { return (nil as AttributedString?, nil as CodeLanguage?) }
+            let styled: AttributedString? =
+              result.spans.isEmpty ? nil : highlightedCode(previewText, result: result)
+            return (styled, result.language)
+          }
+          let (styled, language) = await withTaskCancellationHandler {
+            await highlightTask.value
+          } onCancel: {
+            highlightTask.cancel()
+          }
           guard !Task.isCancelled, model.selectedID == clip.id else { return }
-          highlightedPreviewText = previewText
-          codeHighlight = result
+          highlightedCodeText = styled
+          detectedCodeLanguage = language
+          loadedClipID = clip.id
           return
         }
         if clip.kind == .file {
           let path = Self.filePath(for: clip)
-          guard FileManager.default.fileExists(atPath: path) else { return }
+          let probeTask = Task.detached(priority: .userInitiated) {
+            let exists = FileManager.default.fileExists(atPath: path)
+            let size =
+              exists
+              ? (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64)
+              : nil
+            return (exists, size)
+          }
+          let (exists, size) = await withTaskCancellationHandler {
+            await probeTask.value
+          } onCancel: {
+            probeTask.cancel()
+          }
+          guard !Task.isCancelled, model.selectedID == clip.id else { return }
+          fileExists = exists
+          fileSize = size
+          fileFallbackIcon = exists ? NSWorkspace.shared.icon(forFile: path) : nil
+          loadedClipID = clip.id
+          guard exists else { return }
           let request = QLThumbnailGenerator.Request(
             fileAt: URL(fileURLWithPath: path),
             size: CGSize(width: 240, height: 160),
             scale: NSScreen.main?.backingScaleFactor ?? 2,
             representationTypes: .thumbnail)
-          if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(
-            for: request), !Task.isCancelled, model.selectedID == clip.id
-          {
-            fileThumbnail = rep.nsImage
+          let rep = await withTaskCancellationHandler {
+            try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
+          } onCancel: {
+            QLThumbnailGenerator.shared.cancel(request)
           }
+          guard !Task.isCancelled, model.selectedID == clip.id else { return }
+          fileThumbnail = rep?.nsImage
           return
         }
-        guard clip.kind == .image else { return }
+        guard clip.kind == .image else {
+          loadedClipID = clip.id
+          return
+        }
         let image = await model.loadPreview(for: clip)
         guard !Task.isCancelled, model.selectedID == clip.id else { return }
         let info = try? await model.attachmentMeta(for: clip.id)
@@ -876,6 +936,7 @@ private struct InspectorView: View {
         previewFailed = image == nil
         attachmentInfo = info
         ocrText = recognized
+        loadedClipID = clip.id
       }
       .onChange(of: model.selectedOCRStatus) { _, status in
         guard clip.kind == .image else { return }
@@ -945,7 +1006,7 @@ private struct InspectorView: View {
   private func contentPreview(for clip: ClipSummary) -> some View {
     switch clip.kind {
     case .image:
-      imagePreview
+      imagePreview(for: clip)
     case .color:
       colorPreview(for: clip)
     case .file:
@@ -955,7 +1016,7 @@ private struct InspectorView: View {
     case .text:
       textCard(clip.text, monospaced: false)
     case .code:
-      codeCard(clip.text)
+      codeCard(for: clip)
     }
   }
 
@@ -969,6 +1030,15 @@ private struct InspectorView: View {
       )
   }
 
+  private static func isTruncated(_ text: String) -> Bool {
+    guard
+      let cutoff = text.index(text.startIndex, offsetBy: textPreviewLimit, limitedBy: text.endIndex)
+    else {
+      return false
+    }
+    return cutoff < text.endIndex
+  }
+
   private func textCard(_ text: String, monospaced: Bool) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       card {
@@ -977,7 +1047,7 @@ private struct InspectorView: View {
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
       }
-      if text.utf8.count > Self.textPreviewLimit {
+      if Self.isTruncated(text) {
         Text("Showing the first 20,000 characters. Copy uses the full text.")
           .font(.caption)
           .foregroundStyle(.secondary)
@@ -985,25 +1055,22 @@ private struct InspectorView: View {
     }
   }
 
-  private func codeCard(_ text: String) -> some View {
-    let preview =
-      !highlightedPreviewText.isEmpty
-      ? highlightedPreviewText : String(text.prefix(Self.textPreviewLimit))
-    return VStack(alignment: .leading, spacing: 6) {
+  private func codeCard(for clip: ClipSummary) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
       card {
-        if !codeHighlight.spans.isEmpty, preview == highlightedPreviewText {
-          Text(highlightedCode(preview, result: codeHighlight))
+        if loadedClipID == clip.id, let styled = highlightedCodeText {
+          Text(styled)
             .font(.system(.body, design: .monospaced))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-          Text(preview)
+          Text(String(clip.text.prefix(Self.textPreviewLimit)))
             .font(.system(.body, design: .monospaced))
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
-      if text.utf8.count > Self.textPreviewLimit {
+      if Self.isTruncated(clip.text) {
         Text("Showing the first 20,000 characters. Copy uses the full text.")
           .font(.caption)
           .foregroundStyle(.secondary)
@@ -1055,6 +1122,7 @@ private struct InspectorView: View {
               }
               .buttonStyle(.borderless)
               .help("Copy host")
+              .accessibilityLabel("Copy host")
             }
 
             if !pathText.isEmpty {
@@ -1168,22 +1236,26 @@ private struct InspectorView: View {
 
   private static func filePath(for clip: ClipSummary) -> String {
     let firstLine =
-      clip.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? clip.text
+      (clip.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? clip.text)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if let url = URL(string: firstLine), url.isFileURL {
+      return url.path
+    }
     return (firstLine as NSString).expandingTildeInPath
   }
 
   private func fileCard(for clip: ClipSummary) -> some View {
+    let isLoaded = loadedClipID == clip.id
     let path = Self.filePath(for: clip)
-    let exists = FileManager.default.fileExists(atPath: path)
-    let fileSize =
-      exists
-      ? (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64)
-      : nil
+    let exists = isLoaded && fileExists
+    let thumbnail = isLoaded ? fileThumbnail : nil
+    let fallbackIcon = isLoaded ? fileFallbackIcon : nil
+    let size = isLoaded ? fileSize : nil
     return VStack(alignment: .leading, spacing: 8) {
       card {
         VStack(alignment: .leading, spacing: 10) {
-          if let fileThumbnail {
-            Image(nsImage: fileThumbnail)
+          if let thumbnail {
+            Image(nsImage: thumbnail)
               .resizable()
               .scaledToFit()
               .frame(maxWidth: .infinity, maxHeight: 160)
@@ -1195,8 +1267,8 @@ private struct InspectorView: View {
               .accessibilityLabel("File preview")
           }
           HStack(alignment: .top, spacing: 10) {
-            if exists, fileThumbnail == nil {
-              Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+            if let fallbackIcon, thumbnail == nil {
+              Image(nsImage: fallbackIcon)
                 .resizable()
                 .frame(width: 32, height: 32)
                 .accessibilityHidden(true)
@@ -1205,8 +1277,8 @@ private struct InspectorView: View {
               HStack(spacing: 6) {
                 Text(ClipSnippet.rowTitle(for: clip))
                   .font(.system(size: 13.5, weight: .medium))
-                if let fileSize {
-                  Text(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+                if let size {
+                  Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -1230,10 +1302,14 @@ private struct InspectorView: View {
   }
 
   @ViewBuilder
-  private var imagePreview: some View {
+  private func imagePreview(for clip: ClipSummary) -> some View {
+    let isLoaded = loadedClipID == clip.id
+    let image = isLoaded ? previewImage : nil
+    let failed = isLoaded && previewFailed
+    let recognized = isLoaded ? ocrText : nil
     VStack(alignment: .leading, spacing: 10) {
-      if let previewImage {
-        Image(nsImage: previewImage)
+      if let image {
+        Image(nsImage: image)
           .resizable()
           .scaledToFit()
           .frame(maxHeight: 380)
@@ -1250,7 +1326,7 @@ private struct InspectorView: View {
           .fill(Color.secondary.opacity(0.1))
           .frame(height: 180)
           .overlay {
-            if previewFailed {
+            if failed {
               Label("Preview unavailable", systemImage: "photo.badge.exclamationmark")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -1260,7 +1336,7 @@ private struct InspectorView: View {
             }
           }
       }
-      if let ocrText {
+      if let recognized {
         VStack(alignment: .leading, spacing: 6) {
           HStack {
             Text("Text in Image")
@@ -1268,7 +1344,7 @@ private struct InspectorView: View {
               .foregroundStyle(.secondary)
             Spacer()
             Button {
-              copyInline(ocrText, tag: "ocr")
+              copyInline(recognized, tag: "ocr")
             } label: {
               Label(
                 copiedTag == "ocr" ? "Copied" : "Copy Text",
@@ -1279,7 +1355,7 @@ private struct InspectorView: View {
             .buttonStyle(.link)
           }
           card {
-            Text(String(ocrText.prefix(4_000)))
+            Text(String(recognized.prefix(4_000)))
               .font(.system(size: 12.5))
               .textSelection(.enabled)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -1316,7 +1392,7 @@ private struct InspectorView: View {
       }
       switch clip.kind {
       case .image:
-        if let info = attachmentInfo {
+        if loadedClipID == clip.id, let info = attachmentInfo {
           metadataRow("Dimensions", "\(info.width) × \(info.height)")
           metadataRow(
             "Size",
@@ -1326,7 +1402,7 @@ private struct InspectorView: View {
         if clip.text.utf8.count <= Self.statisticsLimit {
           metadataRow("Characters", "\(clip.text.count)")
           if clip.kind == .code {
-            if let language = codeHighlight.language {
+            if loadedClipID == clip.id, let language = detectedCodeLanguage {
               metadataRow("Language", language.displayName)
             }
             metadataRow(
@@ -1334,11 +1410,7 @@ private struct InspectorView: View {
             )
           }
         }
-      case .link:
-        if let host = URLComponents(string: clip.text)?.host {
-          metadataRow("Host", host)
-        }
-      case .color, .file:
+      case .link, .color, .file:
         EmptyView()
       }
     }
@@ -1593,37 +1665,43 @@ private struct TransformPaletteSheet: View {
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.vertical, 16)
       } else {
-        ScrollView {
-          VStack(spacing: 2) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, transform in
-              Button {
-                model.previewTransform(id: transform.id)
-                dismiss()
-              } label: {
-                HStack {
-                  Text(transform.title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.primary)
-                  Spacer()
-                  if index == selectedIndex {
-                    Text("↩")
-                      .font(.system(size: 11))
-                      .foregroundStyle(.secondary)
+        ScrollViewReader { proxy in
+          ScrollView {
+            VStack(spacing: 2) {
+              ForEach(Array(items.enumerated()), id: \.element.id) { index, transform in
+                Button {
+                  model.previewTransform(id: transform.id)
+                  dismiss()
+                } label: {
+                  HStack {
+                    Text(transform.title)
+                      .font(.system(size: 13))
+                      .foregroundStyle(.primary)
+                    Spacer()
+                    if index == selectedIndex {
+                      Text("↩")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    }
                   }
+                  .padding(.horizontal, 10)
+                  .padding(.vertical, 7)
+                  .background(
+                    index == selectedIndex ? Color.accentColor.opacity(0.16) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                  )
+                  .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(
-                  index == selectedIndex ? Color.accentColor.opacity(0.16) : Color.clear,
-                  in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .id(index)
               }
-              .buttonStyle(.plain)
             }
           }
+          .frame(maxHeight: 240)
+          .onChange(of: selectedIndex) { _, target in
+            proxy.scrollTo(target)
+          }
         }
-        .frame(maxHeight: 240)
       }
 
       HStack {

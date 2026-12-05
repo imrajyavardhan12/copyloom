@@ -525,11 +525,6 @@
     }
   }
 
-  @MainActor
-  private final class PreviewDelivery: ClipDelivering {
-    func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {}
-  }
-
   /// Synthetic, obviously fake library content. Nothing here is real data.
   enum PreviewFixtures {
     private struct App {

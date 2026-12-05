@@ -229,7 +229,7 @@ func highlightedSnippet(_ text: String, matching query: String) -> AttributedStr
 
 /// Applies quiet, semantic syntax tinting (ADR 0006 option D) without altering
 /// a single character of the plain text so VoiceOver reads it unchanged.
-func highlightedCode(_ text: String, result: CodeHighlightResult) -> AttributedString {
+nonisolated func highlightedCode(_ text: String, result: CodeHighlightResult) -> AttributedString {
   var attributed = AttributedString(text)
   for span in result.spans {
     guard let lower = AttributedString.Index(span.range.lowerBound, within: attributed),

@@ -103,13 +103,9 @@ struct CopyloomApp: App {
       .keyboardShortcut("q")
     } label: {
       if model.isCollectingCopies {
-        HStack(spacing: 3) {
-          Image("MenuBarMark")
-            .renderingMode(.template)
-          Text("\(model.pasteQueue?.count ?? 0)")
-            .monospacedDigit()
-        }
-        .accessibilityLabel("Copyloom")
+        Image(systemName: "tray.and.arrow.down.fill")
+          .accessibilityLabel("Copyloom")
+          .accessibilityValue("Collecting copies, \(model.pasteQueue?.count ?? 0) queued")
       } else {
         Image("MenuBarMark")
           .renderingMode(.template)

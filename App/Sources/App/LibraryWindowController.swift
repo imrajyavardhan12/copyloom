@@ -17,6 +17,7 @@ import os
 final class LibraryWindowController: NSObject, NSWindowDelegate {
   private let model: LibraryModel
   private let pasteQueue: PasteQueueModel?
+  private let onToggleCollectMode: (@MainActor () -> Void)?
   private var window: NSWindow?
   private let pasteCoordinator: PasteCoordinator
   /// The app the Library was summoned from: the only app a paste goes to.
@@ -27,11 +28,13 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
 
   init(
     model: LibraryModel, pasteQueue: PasteQueueModel? = nil,
-    pasteCoordinator: PasteCoordinator
+    pasteCoordinator: PasteCoordinator,
+    onToggleCollectMode: (@MainActor () -> Void)? = nil
   ) {
     self.model = model
     self.pasteQueue = pasteQueue
     self.pasteCoordinator = pasteCoordinator
+    self.onToggleCollectMode = onToggleCollectMode
     super.init()
     model.setDelivery(self) { [weak self] _ in self?.dismiss() }
     // The panel never makes Copyloom active, so leaving for a third app shows
@@ -105,13 +108,16 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   func summon(target newTarget: NSRunningApplication?, canPaste: Bool, toggles: Bool = true) {
     let start = CFAbsoluteTimeGetCurrent()
     guard !model.isDelivering else { return }
-    let summonedFromSameApp = newTarget?.processIdentifier == target?.processIdentifier
+    let isOwnApp = newTarget?.bundleIdentifier == Bundle.main.bundleIdentifier
+    let summonedFromSameApp =
+      (target == nil && isOwnApp)
+      || (target != nil && newTarget?.processIdentifier == target?.processIdentifier)
     if toggles, isVisible, summonedFromSameApp, window?.isKeyWindow == true {
       dismiss()
       return
     }
     let wasVisible = isVisible
-    if newTarget?.bundleIdentifier != Bundle.main.bundleIdentifier {
+    if !isOwnApp {
       target = newTarget
     } else if !wasVisible {
       target = nil
@@ -149,7 +155,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   func show() {
     let window = ensureWindow()
     window.orderFrontRegardless()
-    window.makeKey()
+    (window.attachedSheet ?? window).makeKey()
     updateInspectorPresentation()
   }
 
@@ -195,7 +201,8 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     panel.delegate = self
     panel.title = "Copyloom Library"
     panel.contentView = NSHostingView(
-      rootView: LibraryView(model: model).environment(pasteQueue))
+      rootView: LibraryView(model: model, onToggleCollectMode: onToggleCollectMode)
+        .environment(pasteQueue))
     panel.minSize = NSSize(width: 880, height: 520)
     panel.center()
     panel.setFrameAutosaveName("CopyloomLibrary")
@@ -244,7 +251,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     func syncTypedQuery() {
       if let field = searchField(in: window) { model.updateQuery(field.stringValue) }
     }
-    if modifiers.contains(.command), let number = Int(event.charactersIgnoringModifiers ?? ""),
+    if modifiers == .command, let number = Int(event.charactersIgnoringModifiers ?? ""),
       (1...9).contains(number)
     {
       syncTypedQuery()
@@ -274,7 +281,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       syncTypedQuery()
       Task { await model.activateSelected(mode: mode) }
       return true
-    case kVK_ANSI_K where modifiers.contains(.command):
+    case kVK_ANSI_K where modifiers == .command:
       if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
         NotificationCenter.default.post(name: .openTransformPalette, object: nil)
       }
@@ -292,34 +299,42 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       model.updateQuery(completed)
       NotificationCenter.default.post(name: .applySearchQuery, object: completed)
       return true
-    case kVK_ANSI_F where modifiers.contains(.command) && modifiers.contains(.shift):
+    case kVK_ANSI_F where modifiers == [.command, .shift]:
       if let id = model.selectedID { Task { await model.toggleFavorite(id: id) } }
       return true
-    case kVK_ANSI_F where modifiers.contains(.command):
+    case kVK_ANSI_F where modifiers == .command:
       focusSearch(in: window)
       return true
-    case kVK_ANSI_P where modifiers.contains(.command):
+    case kVK_ANSI_P where modifiers == .command:
       if let id = model.selectedID { Task { await model.togglePin(id: id) } }
       return true
-    case kVK_Delete where modifiers.contains(.command) || modifiers.contains(.option):
+    case kVK_Delete
+    where (modifiers == .command && (search == nil || search?.string.isEmpty == true))
+      || (modifiers == .option && search == nil):
       if let id = model.selectedID { Task { await model.scheduleDelete(id: id) } }
       return true
     case kVK_ANSI_Z
-    where modifiers.contains(.command) && !modifiers.contains(.shift)
+    where modifiers == .command
       && model.pendingDelete != nil && (search == nil || search?.string.isEmpty == true):
       model.undoPendingDelete()
       return true
-    case kVK_ANSI_LeftBracket where modifiers.contains(.command):
+    case kVK_ANSI_LeftBracket where modifiers == .command:
       Task { await model.cycleSection(by: -1) }
       return true
-    case kVK_ANSI_RightBracket where modifiers.contains(.command):
+    case kVK_ANSI_RightBracket where modifiers == .command:
       Task { await model.cycleSection(by: 1) }
       return true
     case kVK_Escape:
       // A Return already pressed (waiting on results) finishes and dismisses.
       if model.isDelivering { return true }
-      // A search with text clears first, as the field does natively.
+      // A search with text clears first, whether search or list has focus.
       if let search, !search.string.isEmpty { return false }
+      if let field = searchField(in: window), !field.stringValue.isEmpty {
+        field.stringValue = ""
+        model.updateQuery("")
+        NotificationCenter.default.post(name: .applySearchQuery, object: "")
+        return true
+      }
       dismiss()
       return true
     default:
@@ -335,14 +350,7 @@ extension LibraryWindowController: ClipDelivering {
   func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {
     pasteCoordinator.prepare(targetApplication: target)
     // No target (forgotten, or none at summon): both ↩ and ⌥↩ copy cleanly.
-    do {
-      try await pasteCoordinator.deliver(
-        clip, mode: target == nil ? .copyOnly : mode)
-    } catch _ where window?.isVisible == false {
-      // The coordinator hides the window only after writing the clipboard,
-      // so only posting ⌘V failed: the clip was copied, so count the use and
-      // finish the dismissal instead of showing an error on a hidden window.
-    }
+    try await pasteCoordinator.deliver(clip, mode: target == nil ? .copyOnly : mode)
   }
 }
 
