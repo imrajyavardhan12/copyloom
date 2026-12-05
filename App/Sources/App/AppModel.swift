@@ -42,7 +42,8 @@ final class AppModel {
   @ObservationIgnored private var pasteNextHotKey: GlobalHotKey?
   @ObservationIgnored private var ocrTask: Task<Void, Never>?
   @ObservationIgnored private var permissionWatch: Task<Void, Never>?
-  @ObservationIgnored private var menuTrackingObserver: (any NSObjectProtocol)?
+  @ObservationIgnored private var notificationObservers:
+    [(center: NotificationCenter, token: any NSObjectProtocol)] = []
   /// Numbers each permission read, so one that finishes late can't replace a newer answer.
   @ObservationIgnored private var accessReadCount = 0
   private(set) var libraryModel: LibraryModel?
@@ -243,11 +244,17 @@ final class AppModel {
     // switched on or off in System Settings without a relaunch: the read
     // finishes after the menu is drawn, so by its next opening at the latest.
     // Any menu of the app triggers it; only a change re-renders.
-    menuTrackingObserver = NotificationCenter.default.addObserver(
-      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.refreshPermissionStatus() }
+    observe(NotificationCenter.default, NSMenu.didBeginTrackingNotification) {
+      $0.refreshPermissionStatus()
     }
+    // Cleanly stop timers, OCR, hotkeys, and SQLite on ⌘Q or logout/shutdown.
+    observe(NotificationCenter.default, NSApplication.willTerminateNotification) {
+      $0.shutdown()
+    }
+    // Pause polling while the Mac sleeps and adopt the post-wake changeCount on wake.
+    let workspaceCenter = NSWorkspace.shared.notificationCenter
+    observe(workspaceCenter, NSWorkspace.willSleepNotification) { $0.handleWillSleep() }
+    observe(workspaceCenter, NSWorkspace.didWakeNotification) { $0.handleDidWake() }
   }
 
   func enableCapture() {
@@ -607,10 +614,10 @@ final class AppModel {
     ocrTask = nil
     permissionWatch?.cancel()
     permissionWatch = nil
-    if let menuTrackingObserver {
-      NotificationCenter.default.removeObserver(menuTrackingObserver)
+    for (center, token) in notificationObservers {
+      center.removeObserver(token)
     }
-    menuTrackingObserver = nil
+    notificationObservers.removeAll()
     monitor?.stop()
     toastHUD.hide()
     quickPasteController?.hide()
@@ -620,6 +627,34 @@ final class AppModel {
     pasteNextHotKey = nil
     pasteQueue?.clear()
     try? database?.close()
+    database = nil
+  }
+
+  private func observe(
+    _ center: NotificationCenter, _ name: Notification.Name,
+    handler: @escaping @MainActor (AppModel) -> Void
+  ) {
+    let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        handler(self)
+      }
+    }
+    notificationObservers.append((center, token))
+  }
+
+  private func handleWillSleep() {
+    monitor?.stop()
+  }
+
+  private func handleDidWake() {
+    #if DEBUG
+      if PreviewMode.isEnabled { return }
+    #endif
+    captureService?.adoptCurrentChangeCount()
+    if captureEnabled && !capturePaused {
+      monitor?.start()
+    }
   }
 
   private func captureConfiguration() -> CaptureConfiguration {

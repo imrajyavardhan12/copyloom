@@ -183,9 +183,8 @@ public struct CaptureSettingsStore: @unchecked Sendable {
     var safe = CaptureSettings.defaults
     safe.captureEnabled = false
     safe.capturePaused = false
-    // Persist the safe state and version so the next launch is deterministic,
-    // but report failure so the UI shows a visible error.
-    persist(safe)
+    // Fail closed in memory without overwriting stored preferences on disk, so
+    // corrupt or future-version preferences remain untouched until explicitly saved.
     return CaptureSettingsLoadResult(
       settings: safe,
       didFailClosed: true,

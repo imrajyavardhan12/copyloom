@@ -57,4 +57,51 @@ struct AttachmentStoreTests {
       try store.store(data: Self.pngData, uti: "com.example.weird")
     }
   }
+
+  @Test("stores files with owner-only 0600 permissions")
+  func storesWithPrivatePermissions() throws {
+    let (store, directory) = try isolatedStore()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let stored = try store.store(data: Self.pngData, uti: "public.png")
+    let attributes = try FileManager.default.attributesOfItem(
+      atPath: store.url(for: stored.relativePath).path)
+    let permissions = attributes[.posixPermissions] as? Int
+    #expect(permissions == 0o600)
+  }
+
+  @Test("rejects traversal paths, symlinks, and tampered attachment bytes (T7)")
+  func enforcesContainmentAndIntegrity() throws {
+    let (store, directory) = try isolatedStore()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let outside = directory.appending(path: "outside.txt")
+    try Data("outside".utf8).write(to: outside)
+
+    // Path traversal is rejected on read and ignored on remove.
+    #expect(throws: AttachmentStoreError.invalidPath("../../outside.txt")) {
+      try store.data(at: "../../outside.txt")
+    }
+    store.remove(relativePaths: ["../../outside.txt"])
+    #expect(FileManager.default.fileExists(atPath: outside.path))
+
+    // Symlinked attachment leaf is rejected via O_NOFOLLOW.
+    let stored = try store.store(data: Self.pngData, uti: "public.png")
+    let fileURL = store.url(for: stored.relativePath)
+    try FileManager.default.removeItem(at: fileURL)
+    try FileManager.default.createSymbolicLink(at: fileURL, withDestinationURL: outside)
+    #expect(throws: AttachmentStoreError.symlinkNotAllowed(stored.relativePath)) {
+      try store.data(at: stored.relativePath, expectedSHA256: stored.sha256)
+    }
+
+    // Tampered bytes fail SHA-256 verification both with and without explicit digest.
+    try FileManager.default.removeItem(at: fileURL)
+    try Data("tampered".utf8).write(to: fileURL)
+    #expect(throws: AttachmentStoreError.checksumMismatch(stored.relativePath)) {
+      try store.data(at: stored.relativePath)
+    }
+    #expect(throws: AttachmentStoreError.checksumMismatch(stored.relativePath)) {
+      try store.data(at: stored.relativePath, expectedSHA256: stored.sha256)
+    }
+  }
 }

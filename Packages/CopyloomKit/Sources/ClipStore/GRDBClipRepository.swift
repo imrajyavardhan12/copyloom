@@ -342,7 +342,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
 
   func attachmentData(for id: UUID) async throws -> Data? {
     guard let meta = try await attachment(for: id) else { return nil }
-    return try? attachments.data(at: meta.relativePath)
+    return try? attachments.data(at: meta.relativePath, expectedSHA256: meta.sha256)
   }
 
   func count() async throws -> Int {

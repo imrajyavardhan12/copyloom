@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-public final class PasteboardPollingMonitor: NSObject {
+public final class PasteboardPollingMonitor {
   public typealias OutcomeHandler = @MainActor (CaptureOutcome) -> Void
 
   private let service: ClipboardCaptureService
@@ -22,13 +22,14 @@ public final class PasteboardPollingMonitor: NSObject {
 
   public func start() {
     guard timer == nil else { return }
-    let timer = Timer.scheduledTimer(
-      timeInterval: interval,
-      target: self,
-      selector: #selector(timerFired),
-      userInfo: nil,
-      repeats: true
-    )
+    let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) {
+      [weak self] timer in
+      guard let self else {
+        timer.invalidate()
+        return
+      }
+      MainActor.assumeIsolated { self.timerFired() }
+    }
     timer.tolerance = interval * 0.2
     self.timer = timer
   }
@@ -39,7 +40,7 @@ public final class PasteboardPollingMonitor: NSObject {
     pollTask?.cancel()
   }
 
-  @objc private func timerFired() {
+  private func timerFired() {
     guard pollTask == nil else { return }
     pollTask = Task { @MainActor [weak self] in
       guard let self else { return }

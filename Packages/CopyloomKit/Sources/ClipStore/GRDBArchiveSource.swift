@@ -245,9 +245,10 @@ struct GRDBArchiveSource: ClipArchiveSource {
         arguments: [digest])
     }
     guard let relativePath else { return nil }
-    // A file that cannot be read is reported as missing, not as a failure of
-    // the whole export; the exporter skips that clip and counts it.
-    return try? attachments.data(at: relativePath)
+    // A file that cannot be read or fails integrity verification is reported
+    // as missing, not as a failure of the whole export; the exporter skips that
+    // clip and counts it.
+    return try? attachments.data(at: relativePath, expectedSHA256: digest)
   }
 
   // MARK: - Mapping helpers

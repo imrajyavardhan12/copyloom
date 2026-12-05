@@ -54,7 +54,7 @@ struct CaptureSettingsTests {
     #expect(result.errorDescription != nil)
   }
 
-  @Test("fails closed on unsupported version")
+  @Test("fails closed on unsupported version without overwriting stored preferences")
   func failsClosedOnUnknownVersion() {
     let defaults = isolatedDefaults()
     defaults.set(99, forKey: "capture.settingsVersion")
@@ -63,6 +63,8 @@ struct CaptureSettingsTests {
     let result = CaptureSettingsStore(defaults: defaults).load()
     #expect(result.didFailClosed == true)
     #expect(result.settings.captureEnabled == false)
+    #expect(defaults.integer(forKey: "capture.settingsVersion") == 99)
+    #expect(defaults.bool(forKey: "capture.enabled") == true)
   }
 
   @Test("clamps retention into the supported range")
