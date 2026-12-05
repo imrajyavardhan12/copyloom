@@ -303,30 +303,6 @@
         name: "library-empty-\(scheme)", appearance: appearance, in: directory)
       await libraryModel.select(section: .history)
 
-      // Quick Paste.
-      let quickPaste = QuickPasteModel(repository: repository, delivery: PreviewDelivery())
-      await quickPaste.loadRecent()
-      await render(
-        QuickPasteView(model: quickPaste).background(PreviewGlassStandIn()),
-        size: CGSize(width: 680, height: 460),
-        name: "quickpaste-\(scheme)", appearance: appearance, paintsBackground: false,
-        in: directory)
-
-      // Quick Paste with two clips in the Paste Queue (render-only queue: its
-      // delivery never touches the real pasteboard).
-      let previewQueue = PasteQueueModel(repository: repository, delivery: PreviewQueueDelivery())
-      let queuedPaste = QuickPasteModel(
-        repository: repository, delivery: PreviewDelivery(), pasteQueue: previewQueue)
-      await queuedPaste.loadRecent()
-      queuedPaste.addSelectedToQueue()
-      queuedPaste.moveSelection(by: 1)
-      queuedPaste.addSelectedToQueue()
-      await render(
-        QuickPasteView(model: queuedPaste).background(PreviewGlassStandIn()),
-        size: CGSize(width: 680, height: 460),
-        name: "quickpaste-queue-\(scheme)", appearance: appearance, paintsBackground: false,
-        in: directory)
-
       // Settings.
       await render(
         SettingsView(model: model, tab: .ignoredApps), size: CGSize(width: 520, height: 520),
@@ -485,13 +461,6 @@
           LibraryView(model: model), size: CGSize(width: 1100, height: 700),
           name: "library-color-cards-\(scheme)", appearance: appearance, in: directory)
         PreviewMode.log("preview accessibility library-color-cards-\(scheme): ownerCheck=pending")
-        let quickPaste = QuickPasteModel(
-          repository: database.repository, delivery: PreviewDelivery())
-        await render(
-          QuickPasteView(model: quickPaste).background(PreviewGlassStandIn()),
-          size: CGSize(width: 680, height: 460),
-          name: "quickpaste-colors-\(scheme)", appearance: appearance,
-          paintsBackground: false, in: directory)
       } catch {
         PreviewMode.check("color-fixtures-\(scheme)", passed: false)
       }
@@ -556,30 +525,9 @@
     }
   }
 
-  /// Offscreen snapshots cannot sample what is behind a window, so the real glass never renders
-  /// here. This stands in with a wallpaper-like gradient under a material, only to show how the
-  /// content reads on a translucent surface. The live look is checked in the running app.
-  private struct PreviewGlassStandIn: View {
-    var body: some View {
-      ZStack {
-        LinearGradient(
-          colors: [.blue.opacity(0.55), .purple.opacity(0.45), .orange.opacity(0.4)],
-          startPoint: .topLeading, endPoint: .bottomTrailing)
-        Rectangle().fill(.regularMaterial)
-      }
-      .clipShape(RoundedRectangle(cornerRadius: QuickPasteView.cornerRadius, style: .continuous))
-    }
-  }
-
   @MainActor
   private final class PreviewDelivery: ClipDelivering {
     func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {}
-  }
-
-  private final class PreviewQueueDelivery: PasteQueueDelivering {
-    func deliverQueued(_ clip: ClipSummary) async throws -> PasteQueueDeliveryResult {
-      .refused(.copyloomFrontmost)
-    }
   }
 
   /// Synthetic, obviously fake library content. Nothing here is real data.
@@ -786,16 +734,14 @@
     }
 
     private static func measure(model: AppModel, library: LibraryModel) async {
-      let (quickPaste, libraryController) = model.measuredSurfaces
-      guard let quickPaste, let libraryController else {
-        PreviewMode.log("measure failed: surfaces unavailable")
+      guard let libraryController = model.measuredLibrary else {
+        PreviewMode.log("measure failed: library surface unavailable")
         return
       }
-      let (quickModel, panel) = quickPaste.measured
       var samples: [String: [Double]] = [:]
-      var forcedFocus: [String: Int] = [:]
+      var forcedFocus = 0
       // Key without app activation; activation itself needs a real shortcut press.
-      var key: [String: Int] = [:]
+      var keyCount = 0
       func record(_ name: String, _ since: ContinuousClock.Instant) {
         let elapsed = ContinuousClock.now - since
         samples[name, default: []].append(
@@ -803,27 +749,6 @@
       }
       for _ in 0..<13 {
         var began = ContinuousClock.now
-        quickPaste.show(targetApplication: nil)
-        guard
-          await wait({
-            // Usable: on screen, results in, the first selected.
-            panel.isVisible && quickModel.items.count == 100 && quickModel.selectedIndex == 0
-          })
-        else { return fail("quick paste open") }
-        record("quickpaste open", began)
-        if panel.isKeyWindow { key["quickpaste", default: 0] += 1 }
-        // Untimed: let the app's own search focus land before typing.
-        await wait(for: .milliseconds(300)) { panel.firstResponder is NSTextView }
-        if focusSearchIfNeeded(in: panel) { forcedFocus["quickpaste", default: 0] += 1 }
-        type("zebra", into: panel)
-        began = ContinuousClock.now
-        guard await wait({ quickModel.items.count == 3 && quickModel.selectedIndex == 0 }) else {
-          return fail("quick paste typing")
-        }
-        record("quickpaste typing", began)
-        quickPaste.hide()
-
-        began = ContinuousClock.now
         libraryController.summon(target: nil, canPaste: false)
         guard
           await wait({
@@ -832,9 +757,9 @@
           }), let window = libraryController.measuredWindow
         else { return fail("library open") }
         record("library open", began)
-        if window.isKeyWindow { key["library", default: 0] += 1 }
+        if window.isKeyWindow { keyCount += 1 }
         await wait(for: .milliseconds(300)) { window.firstResponder is NSTextView }
-        if focusSearchIfNeeded(in: window) { forcedFocus["library", default: 0] += 1 }
+        if focusSearchIfNeeded(in: window) { forcedFocus += 1 }
         type("zebra", into: window)
         began = ContinuousClock.now
         guard
@@ -848,11 +773,8 @@
         record("library search call", began)
         libraryController.dismiss()
       }
-      for name in [
-        "quickpaste open", "library open", "quickpaste typing", "library typing",
-        "library search call",
-      ] {
-        // The first round creates the windows: reported apart from the warm ones.
+      for name in ["library open", "library typing", "library search call"] {
+        // The first round creates the window: reported apart from the warm ones.
         guard let all = samples[name], let first = all.first else { continue }
         let warm = all.dropFirst().sorted()
         PreviewMode.log(
@@ -860,12 +782,8 @@
             format: "measure %@: first=%.1fms warm median=%.1fms max=%.1fms n=%d", name, first,
             warm[warm.count / 2], warm.last ?? 0, warm.count))
       }
-      PreviewMode.log(
-        "measure key window: quickpaste=\(key["quickpaste", default: 0])/13 library=\(key["library", default: 0])/13"
-      )
-      PreviewMode.log(
-        "measure search focus given by the harness: quickpaste=\(forcedFocus["quickpaste", default: 0])/13 library=\(forcedFocus["library", default: 0])/13"
-      )
+      PreviewMode.log("measure key window: library=\(keyCount)/13")
+      PreviewMode.log("measure search focus given by the harness: library=\(forcedFocus)/13")
     }
 
     /// True when search didn't have focus and the harness had to give it.

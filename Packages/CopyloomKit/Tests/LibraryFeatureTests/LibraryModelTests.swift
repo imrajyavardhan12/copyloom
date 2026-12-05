@@ -1,7 +1,6 @@
 import AppKit
 import ClipDomain
 import Foundation
-import QuickPasteFeature
 import SwiftUI
 import Testing
 

@@ -189,24 +189,6 @@ struct PasteQueueModelTests {
     #expect(model.queue.remaining == [fresh.id])
   }
 
-  @Test("Quick Paste adds the selected clip to the queue without dismissing")
-  func quickPasteAddsSelection() async {
-    let clip = fixture("queue me")
-    let repository = QuickPasteRepositorySpy(clips: [clip])
-    let queue = PasteQueueModel(repository: repository, delivery: QueueDeliverySpy(result: .pasted))
-    var dismissed = false
-    let quickPaste = QuickPasteModel(
-      repository: repository, delivery: NoDelivery(), pasteQueue: queue,
-      onDismiss: { dismissed = true })
-
-    await quickPaste.loadRecent()
-    quickPaste.addSelectedToQueue()
-    quickPaste.addSelectedToQueue()
-
-    #expect(queue.queue.remaining == [clip.id, clip.id])
-    #expect(!dismissed)
-  }
-
   private func fixture(_ text: String) -> ClipSummary {
     ClipSummary(
       id: UUID(), kind: .text, text: text, createdAt: .now, lastSeenAt: .now, copyCount: 1,
@@ -261,7 +243,68 @@ private final class QueueDeliverySpy: PasteQueueDelivering {
   }
 }
 
-@MainActor
-private final class NoDelivery: ClipDelivering {
-  func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {}
+private actor QuickPasteRepositorySpy: ClipRepository {
+  struct Use: Equatable, Sendable {
+    let id: UUID
+    let date: Date
+  }
+
+  private var clips: [ClipSummary]
+  private var uses: [Use] = []
+
+  init(clips: [ClipSummary]) {
+    self.clips = clips
+  }
+
+  func saveAcceptedText(_ clip: AcceptedTextClip) async throws -> ClipSummary {
+    throw SpyError.unexpectedCall
+  }
+  func saveAcceptedImage(_ clip: AcceptedImageClip) async throws -> ClipSummary {
+    throw SpyError.unexpectedCall
+  }
+  func attachment(for id: UUID) async throws -> ClipAttachment? { nil }
+  func attachmentData(for id: UUID) async throws -> Data? { nil }
+  func count() async throws -> Int { clips.count }
+  func setPinned(id: UUID, isPinned: Bool) async throws {}
+  func setFavorite(id: UUID, isFavorite: Bool) async throws {}
+  func deleteExpired(before cutoff: Date) async throws -> Int { 0 }
+  func purgeDeleted(before cutoff: Date) async throws -> Int { 0 }
+  func createCollection(name: String, at date: Date) async throws -> ClipCollection {
+    throw SpyError.unexpectedCall
+  }
+  func renameCollection(id: UUID, name: String, at date: Date) async throws {}
+  func deleteCollection(id: UUID) async throws {}
+  func listCollections() async throws -> [ClipCollection] { [] }
+  func addToCollection(collectionID: UUID, clipID: UUID, at date: Date) async throws {}
+  func removeFromCollection(collectionID: UUID, clipID: UUID) async throws {}
+  func collectionClips(collectionID: UUID, limit: Int) async throws -> [ClipSummary] { [] }
+  func getOrCreateTag(name: String) async throws -> ClipTag { throw SpyError.unexpectedCall }
+  func tagClip(id: UUID, tag: String) async throws {}
+  func untagClip(id: UUID, tag: String) async throws {}
+  func tags(for id: UUID) async throws -> [ClipTag] { [] }
+  func deleteTag(id: UUID) async throws {}
+  func saveQuery(name: String, queryText: String, at date: Date) async throws -> SavedQuery {
+    throw SpyError.unexpectedCall
+  }
+  func renameQuery(id: UUID, name: String, at date: Date) async throws {}
+  func deleteQuery(id: UUID) async throws {}
+  func listQueries() async throws -> [SavedQuery] { [] }
+  func recordUse(id: UUID, at date: Date) async throws {
+    uses.append(Use(id: id, date: date))
+  }
+  func clip(id: UUID) async throws -> ClipSummary? {
+    clips.first { $0.id == id }
+  }
+  func delete(id: UUID, at date: Date) async throws {
+    clips.removeAll { $0.id == id }
+  }
+  func recent(limit: Int) async throws -> [ClipSummary] {
+    Array(clips.prefix(limit))
+  }
+  func search(_ query: SearchQuery, limit: Int) async throws -> [ClipSummary] { [] }
+  func recordedUses() -> [Use] { uses }
+}
+
+private enum SpyError: Error {
+  case unexpectedCall
 }

@@ -39,13 +39,13 @@ let package = Package(
             ]
         ),
         .target(name: "ClipboardCapture", dependencies: ["ClipDomain"]),
-        .target(name: "QuickPasteFeature", dependencies: ["ClipDomain", "ClipSearch"]),
+        .target(name: "QuickPasteFeature", dependencies: ["ClipDomain"]),
         .target(name: "ClipTransforms", dependencies: ["ClipDomain"]),
         .target(name: "ClipArchive"),
         .target(name: "LoginItemFeature"),
         .target(
             name: "LibraryFeature",
-            dependencies: ["ClipDomain", "ClipSearch", "ClipTransforms", "QuickPasteFeature"]),
+            dependencies: ["ClipDomain", "ClipSearch", "ClipTransforms"]),
         .executableTarget(name: "CopyloomCorpusGenerator"),
         .executableTarget(
             name: "CopyloomBenchmarks",
@@ -87,7 +87,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LibraryFeatureTests",
-            dependencies: ["ClipDomain", "LibraryFeature", "QuickPasteFeature"]
+            dependencies: ["ClipDomain", "LibraryFeature"]
         ),
         .testTarget(
             name: "LoginItemFeatureTests",

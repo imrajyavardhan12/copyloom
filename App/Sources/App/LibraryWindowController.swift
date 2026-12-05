@@ -6,28 +6,19 @@ import QuickPasteFeature
 import SwiftUI
 import os
 
-/// AppKit-managed Library window hosting the SwiftUI Library view.
+/// AppKit-managed Library panel hosting the SwiftUI Library view (ADR 0009).
 ///
-/// A SwiftUI `Window` scene paired with `openWindow` was tried first and
-/// reverted: the only messengers available to a menu-bar app (menu-view
-/// observers) exist solely while the menu is open, so a hotkey fired with
-/// the menu closed reached nobody. Owning the window here keeps one
-/// always-live path, mirroring `QuickPastePanelController`.
-///
-/// The window is created on first use, not in `init`. `AppModel` is built
-/// inside the App's own state graph, and `setFrameAutosaveName` restores a
-/// saved frame that differs from the default, which forces a SwiftUI layout.
-/// Doing that mid-`init` is a nested graph update and aborts the process
-/// (reproduced whenever the saved size differed from the default).
+/// Hosted in a non-activating floating `NSPanel` so summoning with `⌃⌘V` or
+/// `⌃⌘L` appears over the active app without switching Spaces or AeroSpace
+/// workspaces. The panel is created on first use, not in `init`: `AppModel` is
+/// built inside the App's own state graph, and `setFrameAutosaveName` restores
+/// a saved frame that differs from the default, which forces a SwiftUI layout.
 @MainActor
 final class LibraryWindowController: NSObject, NSWindowDelegate {
   private let model: LibraryModel
   private let pasteQueue: PasteQueueModel?
   private var window: NSWindow?
-  /// Set when the Library is the clipboard surface (ADR 0009): hosted in a
-  /// non-activating floating panel so summoning never switches spaces/AeroSpace
-  /// workspaces. Release's standalone Library (no coordinator) stays a window.
-  private let pasteCoordinator: PasteCoordinator?
+  private let pasteCoordinator: PasteCoordinator
   /// The app the Library was summoned from: the only app a paste goes to.
   /// Forgotten when another app activates while the panel stays open.
   private var target: NSRunningApplication?
@@ -36,13 +27,12 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
 
   init(
     model: LibraryModel, pasteQueue: PasteQueueModel? = nil,
-    pasteCoordinator: PasteCoordinator? = nil
+    pasteCoordinator: PasteCoordinator
   ) {
     self.model = model
     self.pasteQueue = pasteQueue
     self.pasteCoordinator = pasteCoordinator
     super.init()
-    guard pasteCoordinator != nil else { return }
     model.setDelivery(self) { [weak self] _ in self?.dismiss() }
     // The panel never makes Copyloom active, so leaving for a third app shows
     // up only as that app activating.
@@ -64,7 +54,11 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   }
 
   var isVisible: Bool { window?.isVisible ?? false }
-  var isClipboardSurface: Bool { pasteCoordinator != nil }
+
+  @discardableResult
+  func requestPostEventAccess() -> PasteCoordinator.AccessRequestOutcome {
+    pasteCoordinator.requestPostEventAccess()
+  }
 
   /// An app other than the target (and not Copyloom) came to the front while
   /// the panel is open or delivering: forget the target (Return copies only)
@@ -140,25 +134,28 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     target = nil
   }
 
-  func toggle() {
-    isVisible ? hide() : show()
-  }
-
   func show() {
     let window = ensureWindow()
-    if isClipboardSurface {
-      window.orderFrontRegardless()
-      window.makeKey()
-    } else {
-      NSApp.activate()
-      window.makeKeyAndOrderFront(nil)
-    }
+    window.orderFrontRegardless()
+    window.makeKey()
     updateInspectorPresentation()
   }
 
   func hide() {
     model.setInspectorPresented(false)
     window?.orderOut(nil)
+  }
+
+  func shutdown() {
+    if let workspaceObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
+    }
+    workspaceObserver = nil
+    if let resignObserver {
+      NotificationCenter.default.removeObserver(resignObserver)
+    }
+    resignObserver = nil
+    hide()
   }
 
   func windowWillClose(_ notification: Notification) {
@@ -176,33 +173,23 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
 
   private func ensureWindow() -> NSWindow {
     if let window { return window }
-    let contentRect = NSRect(x: 0, y: 0, width: 1120, height: 720)
-    let window: NSWindow
-    if isClipboardSurface {
-      let panel = LibraryPanel(
-        contentRect: contentRect,
-        styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
-        backing: .buffered, defer: false)
-      panel.level = .floating
-      panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-      panel.onKeyEvent = { [weak self] event in self?.handleKeyEvent(event) ?? false }
-      window = panel
-    } else {
-      window = NSWindow(
-        contentRect: contentRect,
-        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-        backing: .buffered, defer: false)
-    }
-    window.delegate = self
-    window.title = "Copyloom Library"
-    window.contentView = NSHostingView(
+    let panel = LibraryPanel(
+      contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
+      styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    panel.onKeyEvent = { [weak self] event in self?.handleKeyEvent(event) ?? false }
+    panel.delegate = self
+    panel.title = "Copyloom Library"
+    panel.contentView = NSHostingView(
       rootView: LibraryView(model: model).environment(pasteQueue))
-    window.minSize = NSSize(width: 880, height: 520)
-    window.center()
-    window.setFrameAutosaveName("CopyloomLibrary")
-    window.isReleasedWhenClosed = false
-    self.window = window
-    return window
+    panel.minSize = NSSize(width: 880, height: 520)
+    panel.center()
+    panel.setFrameAutosaveName("CopyloomLibrary")
+    panel.isReleasedWhenClosed = false
+    self.window = panel
+    return panel
   }
 
   // MARK: - Browsing keys (ADR 0009 trial)
@@ -302,7 +289,6 @@ extension LibraryWindowController: ClipDelivering {
   /// delivery, so a target dropped by an earlier delivery or forgotten after
   /// a focus change is never reused.
   func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {
-    guard let pasteCoordinator else { return }
     pasteCoordinator.prepare(targetApplication: target)
     // No target (forgotten, or none at summon): the hint said "Copy".
     do {

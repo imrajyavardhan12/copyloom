@@ -5,7 +5,6 @@ import ClipTransforms
 import Foundation
 import ImageIO
 import Observation
-import QuickPasteFeature
 
 /// Sidebar sections with real query backing. Files/Code/Colors are absent on
 /// purpose: no detection backs them yet, and this model never shows a section

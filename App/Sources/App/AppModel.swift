@@ -34,7 +34,6 @@ final class AppModel {
   @ObservationIgnored private var database: AppDatabase?
   @ObservationIgnored private var captureService: ClipboardCaptureService?
   @ObservationIgnored private var monitor: PasteboardPollingMonitor?
-  @ObservationIgnored private var quickPasteController: QuickPastePanelController?
   @ObservationIgnored private var libraryWindowController: LibraryWindowController?
   @ObservationIgnored private let toastHUD = ToastHUD()
   @ObservationIgnored private var globalHotKey: GlobalHotKey?
@@ -97,14 +96,6 @@ final class AppModel {
           copier: PasteboardClipCopier { await repository.image(for: $0) })
       )
       self.pasteQueue = pasteQueue
-      let quickPasteController = QuickPastePanelController(
-        repository: database.repository,
-        pasteQueue: pasteQueue,
-        onDeliveryStatus: { [weak self] status in
-          self?.lastEventText = status
-        }
-      )
-      self.quickPasteController = quickPasteController
       // Transform results saved as clips pass the same text gate as a real
       // copy: size ceiling, sensitive detector, then kind classification.
       let outputGate = TextOutputGate()
@@ -149,17 +140,13 @@ final class AppModel {
         libraryImporter: importActions.apply
       )
       self.libraryModel = libraryModel
-      var libraryCoordinator: PasteCoordinator?
-      #if DEBUG
-        // ADR 0009 trial: in Debug builds the Library is the clipboard
-        // surface, pasting back through its own instance of Quick Paste's
-        // coordinator and copier.
-        libraryCoordinator = PasteCoordinator(
-          copier: PasteboardClipCopier { await repository.image(for: $0) },
-          onBeforePaste: { [weak self] in self?.libraryWindowController?.hide() },
-          onStatus: { [weak self] in self?.lastEventText = $0 },
-          mayHandBack: { [weak self] in self?.libraryWindowController?.mayHandBack() ?? false })
-      #endif
+      // ADR 0009: the non-activating Library panel is Copyloom's unified
+      // clipboard surface in both Debug and Release builds.
+      let libraryCoordinator = PasteCoordinator(
+        copier: PasteboardClipCopier { await repository.image(for: $0) },
+        onBeforePaste: { [weak self] in self?.libraryWindowController?.hide() },
+        onStatus: { [weak self] in self?.lastEventText = $0 },
+        mayHandBack: { [weak self] in self?.libraryWindowController?.mayHandBack() ?? false })
       self.libraryWindowController = LibraryWindowController(
         model: libraryModel, pasteQueue: pasteQueue, pasteCoordinator: libraryCoordinator)
       // M3 slice 4: serial background OCR over stored images. Idle
@@ -474,30 +461,18 @@ final class AppModel {
   }
 
   func toggleQuickPaste() {
-    // Read before anything activates Copyloom.
-    let target = NSWorkspace.shared.frontmostApplication
-    if let library = libraryWindowController, library.isClipboardSurface {
-      summonLibrary(library, target: target, toggles: true)
-      return
-    }
-    refreshPermissionStatus()
-    quickPasteController?.toggle(targetApplication: target)
+    guard let library = libraryWindowController else { return }
+    summonLibrary(library, target: NSWorkspace.shared.frontmostApplication, toggles: true)
   }
 
   #if DEBUG
     /// For `COPYLOOM_PREVIEW=measure` only.
-    var measuredSurfaces: (QuickPastePanelController?, LibraryWindowController?) {
-      (quickPasteController, libraryWindowController)
-    }
+    var measuredLibrary: LibraryWindowController? { libraryWindowController }
   #endif
 
-  /// Debug builds' trial: the Library replaces Quick Paste (ADR 0009).
-  var isLibraryClipboardSurface: Bool { libraryWindowController?.isClipboardSurface == true }
-
-  /// The Debug menu's one "Open Library": opens it or brings it forward,
-  /// never closes it.
+  /// Menu bar "Open Library": opens it or brings it forward, never closes it.
   func showLibrary() {
-    guard let library = libraryWindowController, library.isClipboardSurface else { return }
+    guard let library = libraryWindowController else { return }
     summonLibrary(library, target: NSWorkspace.shared.frontmostApplication, toggles: false)
   }
 
@@ -512,11 +487,7 @@ final class AppModel {
   }
 
   func openLibrary() {
-    if isLibraryClipboardSurface {
-      toggleQuickPaste()
-      return
-    }
-    libraryWindowController?.toggle()
+    toggleQuickPaste()
   }
 
   /// Pastes the next Paste Queue item into the frontmost app (⌃⌥V or the
@@ -557,7 +528,7 @@ final class AppModel {
     case .busy:
       return nil
     case .empty:
-      return "Paste Queue is empty. Add clips with ⇧↵ in Quick Paste."
+      return "Paste Queue is empty. Add clips with ⇧↵ in the Library."
     case .exhausted(let skipped):
       return "Paste Queue finished.\(skippedNote(skipped))"
     case .refused(.copyloomFrontmost, _, let skipped):
@@ -593,7 +564,7 @@ final class AppModel {
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(500))
       guard let self else { return }
-      let outcome = quickPasteController?.requestPostEventAccess()
+      let outcome = libraryWindowController?.requestPostEventAccess()
       let access = await readPostEventAccess()
       if outcome == .pendingInSettings { watchForPostEventAccess(from: access) }
     }
@@ -620,8 +591,7 @@ final class AppModel {
     notificationObservers.removeAll()
     monitor?.stop()
     toastHUD.hide()
-    quickPasteController?.hide()
-    libraryWindowController?.hide()
+    libraryWindowController?.shutdown()
     globalHotKey = nil
     libraryHotKey = nil
     pasteNextHotKey = nil

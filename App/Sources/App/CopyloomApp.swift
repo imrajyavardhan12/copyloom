@@ -18,23 +18,10 @@ struct CopyloomApp: App {
 
       Divider()
 
-      if model.isLibraryClipboardSurface {
-        // ADR 0009 trial (Debug): one window, so one entry. ⌃⌘V and ⌃⌘L
-        // both still summon it.
-        Button("Open Library") {
-          model.showLibrary()
-        }
-        .keyboardShortcut("v", modifiers: [.control, .command])
-      } else {
-        Button("Open Quick Paste") {
-          model.toggleQuickPaste()
-        }
-        .keyboardShortcut("v", modifiers: [.control, .command])
-
-        Button("Open Library") {
-          model.openLibrary()
-        }
+      Button("Open Library") {
+        model.showLibrary()
       }
+      .keyboardShortcut("v", modifiers: [.control, .command])
 
       if let queue = model.pasteQueue {
         Button(queue.count == 0 ? "Paste Queue Is Empty" : "Paste Next (\(queue.count) Queued)") {
