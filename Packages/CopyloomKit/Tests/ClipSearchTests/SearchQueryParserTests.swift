@@ -121,4 +121,17 @@ struct SearchQueryParserTests {
       ]
     )
   }
+
+  @Test("extracts highlight terms while skipping quoted filters and handling escapes")
+  func extractsHighlightTermsConsistently() {
+    let parser = SearchQueryParser()
+    #expect(
+      parser.highlightTerms(
+        from:
+          #"app:"Visual Studio Code" tag:"my tag" type:code "swift \"6\"" postgres https://example.com"#
+      ) == [#"swift "6""#, "postgres", "https://example.com"]
+    )
+    // Tolerates in-progress typing (unclosed quote and bare filter prefix).
+    #expect(parser.highlightTerms(from: #"type: "unclosed phrase"#) == ["unclosed phrase"])
+  }
 }

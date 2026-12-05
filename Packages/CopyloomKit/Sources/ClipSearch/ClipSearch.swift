@@ -25,6 +25,18 @@ public struct SearchQueryParser: Sendable {
 
   public init() {}
 
+  /// Extracts free-text terms and quoted phrases for UI match highlighting
+  /// using the exact same tokenizer as `parse`, while tolerating in-progress
+  /// typing (such as an unclosed quote or trailing filter prefix).
+  public func highlightTerms(from input: String) -> [String] {
+    guard let tokens = try? tokenize(input, allowUnterminatedQuote: true) else { return [] }
+    return tokens.compactMap { token in
+      if token.isPhrase { return token.value }
+      if Self.splitFilter(token.value) != nil { return nil }
+      return token.value
+    }
+  }
+
   public func parse(_ input: String, context: SearchParseContext) throws -> SearchQuery {
     let tokens = try tokenize(input)
     var text: [SearchTextClause] = []
@@ -36,17 +48,7 @@ public struct SearchQueryParser: Sendable {
         continue
       }
 
-      guard let separator = token.value.firstIndex(of: ":") else {
-        text.append(.term(token.value))
-        continue
-      }
-
-      let name = String(token.value[..<separator]).lowercased()
-      let value = String(token.value[token.value.index(after: separator)...])
-
-      // Only a filter name makes a filter. Any other word with a colon is text:
-      // a URL as it is typed (`https:`), a time, code (`std::vector`).
-      if !Self.filterNames.contains(name) || value.hasPrefix("//") {
+      guard let (name, value) = Self.splitFilter(token.value) else {
         text.append(.term(token.value))
         continue
       }
@@ -86,6 +88,16 @@ public struct SearchQueryParser: Sendable {
     return SearchQuery(text: text, filters: filters)
   }
 
+  /// Only a recognized filter name without `//` makes a filter; any other
+  /// word with a colon is free text (`https://`, a time, `std::vector`).
+  private static func splitFilter(_ tokenValue: String) -> (name: String, value: String)? {
+    guard let separator = tokenValue.firstIndex(of: ":") else { return nil }
+    let name = String(tokenValue[..<separator]).lowercased()
+    let value = String(tokenValue[tokenValue.index(after: separator)...])
+    guard filterNames.contains(name), !value.hasPrefix("//") else { return nil }
+    return (name, value)
+  }
+
   private func parseDate(
     _ value: String,
     filter: String,
@@ -121,7 +133,7 @@ public struct SearchQueryParser: Sendable {
     return date
   }
 
-  private func tokenize(_ input: String) throws -> [Token] {
+  private func tokenize(_ input: String, allowUnterminatedQuote: Bool = false) throws -> [Token] {
     var tokens: [Token] = []
     var value = ""
     var isInsideQuote = false
@@ -153,7 +165,7 @@ public struct SearchQueryParser: Sendable {
       }
     }
 
-    guard !isInsideQuote else {
+    if isInsideQuote, !allowUnterminatedQuote {
       throw SearchQueryError.unterminatedQuote
     }
     if isEscaping {

@@ -33,11 +33,4 @@ struct ClipSnippetTests {
       for: clip(kind: .link, text: "https://www.example.com/docs/guide/"))
     #expect(url == "example.com/docs/guide")
   }
-
-  @Test("extracts highlight terms while ignoring structured filters")
-  func extractsHighlightTerms() {
-    let terms = ClipSnippet.highlightTerms(
-      from: #"app:Safari type:code "swift 6" postgres https://example.com"#)
-    #expect(terms == ["swift 6", "postgres", "https://example.com"])
-  }
 }

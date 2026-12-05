@@ -209,9 +209,9 @@ struct CheckerboardBackdrop: View {
 }
 
 /// Highlights case-insensitive matches of plain search terms inside a row snippet.
-func highlightedSnippet(_ text: String, matching query: String) -> AttributedString {
+nonisolated func highlightedSnippet(_ text: String, matching query: String) -> AttributedString {
   var attributed = AttributedString(text)
-  let terms = ClipSnippet.highlightTerms(from: query)
+  let terms = LibraryModel.highlightTerms(from: query)
   guard !terms.isEmpty else { return attributed }
   for term in terms {
     var searchStart = attributed.startIndex

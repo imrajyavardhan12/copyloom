@@ -205,6 +205,12 @@ public struct PendingDelete: Equatable, Sendable {
 public final class LibraryModel {
   public static let pageSize = 60
 
+  /// Highlightable free-text terms extracted via `SearchQueryParser` so list
+  /// and inspector highlighting stay aligned with query parsing.
+  public nonisolated static func highlightTerms(from query: String) -> [String] {
+    SearchQueryParser().highlightTerms(from: query)
+  }
+
   public private(set) var section: LibrarySection = .history
   public private(set) var density: LibraryDensity = .list
   public private(set) var items: [ClipSummary] = []

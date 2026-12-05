@@ -6,10 +6,6 @@ import Foundation
 /// trims leading whitespace/indentation, and formats links and file paths so
 /// the identifying part is visible in narrow rows.
 public enum ClipSnippet {
-  private static let filterNames: Set<String> = [
-    "app", "type", "is", "after", "before", "tag", "has",
-  ]
-
   public static func rowTitle(for clip: ClipSummary, maxCharacters: Int = 140) -> String {
     switch clip.kind {
     case .image:
@@ -21,39 +17,6 @@ public enum ClipSnippet {
     case .text, .code, .color:
       return collapsed(clip.text, maxCharacters: maxCharacters)
     }
-  }
-
-  /// Plain words and quoted phrases from a search query, skipping structured
-  /// filter tokens (`app:Safari`, `type:code`, …) so only text terms highlight.
-  public static func highlightTerms(from query: String) -> [String] {
-    var terms: [String] = []
-    var current = ""
-    var inQuotes = false
-
-    func flush(quoted: Bool) {
-      let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
-      current.removeAll(keepingCapacity: true)
-      guard !trimmed.isEmpty else { return }
-      if !quoted, let colon = trimmed.firstIndex(of: ":") {
-        let name = trimmed[..<colon].lowercased()
-        let value = trimmed[trimmed.index(after: colon)...]
-        if filterNames.contains(name), !value.hasPrefix("//") { return }
-      }
-      terms.append(trimmed)
-    }
-
-    for character in query {
-      if character == "\"" {
-        flush(quoted: inQuotes)
-        inQuotes.toggle()
-      } else if character.isWhitespace, !inQuotes {
-        flush(quoted: false)
-      } else {
-        current.append(character)
-      }
-    }
-    flush(quoted: inQuotes)
-    return terms
   }
 
   private static func fileTitle(_ text: String, maxCharacters: Int) -> String {
