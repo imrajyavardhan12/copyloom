@@ -518,27 +518,41 @@ private struct SurfaceHint: View {
         KeycapHint(keys: "esc", label: "Close")
       }
       Spacer(minLength: 0)
-      if let pasteQueue, pasteQueue.count > 0 {
+      if let pasteQueue, pasteQueue.count > 0 || pasteQueue.isCollecting {
         Button {
           showingQueue.toggle()
         } label: {
           HStack(spacing: 5) {
-            Image(systemName: "text.line.first.and.arrowtriangle.forward")
-              .font(.system(size: 10.5))
-            Text("\(pasteQueue.count) queued")
-              .monospacedDigit()
+            if pasteQueue.isCollecting {
+              Circle()
+                .fill(Color.accentColor)
+                .frame(width: 6, height: 6)
+              Text("Collecting · \(pasteQueue.count)")
+                .monospacedDigit()
+            } else {
+              Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                .font(.system(size: 10.5))
+              Text("\(pasteQueue.count) queued")
+                .monospacedDigit()
+            }
           }
           .font(.system(size: 11.5, weight: .medium))
           .foregroundStyle(.primary)
           .padding(.horizontal, 8)
           .padding(.vertical, 3)
           .background(
-            Color.primary.opacity(0.08),
+            pasteQueue.isCollecting
+              ? Color.accentColor.opacity(0.16)
+              : Color.primary.opacity(0.08),
             in: Capsule()
           )
         }
         .buttonStyle(.plain)
-        .help("Inspect queued clips · ⌃⌥V pastes next")
+        .help(
+          pasteQueue.isCollecting
+            ? "Collecting copies · ⌃⌥C stops · ⌃⌥V pastes next"
+            : "Inspect queued clips · ⌃⌥V pastes next"
+        )
         .popover(isPresented: $showingQueue, arrowEdge: .top) {
           PasteQueuePopover(pasteQueue: pasteQueue)
         }
@@ -609,7 +623,22 @@ private struct PasteQueuePopover: View {
         }
         .frame(maxHeight: 220)
         Divider()
+        if pasteQueue.collectSkippedCount > 0 {
+          let count = pasteQueue.collectSkippedCount
+          Text("\(count) \(count == 1 ? "copy" : "copies") skipped by privacy rules")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
         HStack {
+          Button(pasteQueue.isCollecting ? "Stop Collecting" : "Collect Copies") {
+            if pasteQueue.isCollecting {
+              pasteQueue.stopCollecting()
+            } else {
+              pasteQueue.startCollecting()
+            }
+          }
+          .buttonStyle(.link)
+          .font(.caption)
           Spacer()
           Button("Clear Queue", role: .destructive) {
             pasteQueue.clear()

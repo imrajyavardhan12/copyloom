@@ -30,6 +30,16 @@ struct CopyloomApp: App {
         .keyboardShortcut("v", modifiers: [.control, .option])
         .disabled(queue.count == 0)
 
+        Button(
+          queue.isCollecting
+            ? "Stop Collecting Copies (\(queue.count) Queued)"
+            : "Start Collecting Copies"
+        ) {
+          model.toggleCollectMode()
+        }
+        .keyboardShortcut("c", modifiers: [.control, .option])
+        .disabled(!queue.isCollecting && (!model.captureEnabled || model.capturePaused))
+
         if queue.count > 0 {
           Button("Clear Paste Queue") {
             model.clearPasteQueue()
@@ -92,9 +102,19 @@ struct CopyloomApp: App {
       }
       .keyboardShortcut("q")
     } label: {
-      Image("MenuBarMark")
-        .renderingMode(.template)
+      if model.isCollectingCopies {
+        HStack(spacing: 3) {
+          Image("MenuBarMark")
+            .renderingMode(.template)
+          Text("\(model.pasteQueue?.count ?? 0)")
+            .monospacedDigit()
+        }
         .accessibilityLabel("Copyloom")
+      } else {
+        Image("MenuBarMark")
+          .renderingMode(.template)
+          .accessibilityLabel("Copyloom")
+      }
     }
     .menuBarExtraStyle(.menu)
 
