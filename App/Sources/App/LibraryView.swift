@@ -818,6 +818,14 @@ private struct LibraryCard: View {
   }
 }
 
+private nonisolated final class SendableThumbnailRequest: @unchecked Sendable {
+  let request: QLThumbnailGenerator.Request
+
+  init(_ request: QLThumbnailGenerator.Request) {
+    self.request = request
+  }
+}
+
 private struct InspectorView: View {
   @Environment(PasteQueueModel.self) private var pasteQueue: PasteQueueModel?
   let model: LibraryModel
@@ -940,18 +948,10 @@ private struct InspectorView: View {
           fileFallbackIcon = exists ? NSWorkspace.shared.icon(forFile: path) : nil
           loadedClipID = clip.id
           guard exists else { return }
-          let request = QLThumbnailGenerator.Request(
-            fileAt: URL(fileURLWithPath: path),
-            size: CGSize(width: 240, height: 160),
-            scale: NSScreen.main?.backingScaleFactor ?? 2,
-            representationTypes: .thumbnail)
-          let rep = await withTaskCancellationHandler {
-            try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
-          } onCancel: {
-            QLThumbnailGenerator.shared.cancel(request)
-          }
+          let scale = NSScreen.main?.backingScaleFactor ?? 2
+          let cgImage = await Self.generateFileThumbnail(at: path, scale: scale)
           guard !Task.isCancelled, model.selectedID == clip.id else { return }
-          fileThumbnail = rep?.nsImage
+          fileThumbnail = cgImage.map { NSImage(cgImage: $0, size: .zero) }
           return
         }
         guard clip.kind == .image else {
@@ -1271,6 +1271,31 @@ private struct InspectorView: View {
     }
     .buttonStyle(.plain)
     .help("Copy \(label)")
+  }
+
+  /// Generates a QuickLook thumbnail off the main actor, returning a `Sendable`
+  /// `CGImage` so `QLThumbnailRepresentation` never crosses actor boundaries
+  /// (required by Swift 6 on macOS 15 SDKs where QuickLook types are non-Sendable).
+  private nonisolated static func generateFileThumbnail(
+    at path: String, scale: CGFloat
+  ) async -> CGImage? {
+    guard !Task.isCancelled else { return nil }
+    let box = SendableThumbnailRequest(
+      QLThumbnailGenerator.Request(
+        fileAt: URL(fileURLWithPath: path),
+        size: CGSize(width: 240, height: 160),
+        scale: scale,
+        representationTypes: .thumbnail)
+    )
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request) { rep, _ in
+          continuation.resume(returning: rep?.cgImage)
+        }
+      }
+    } onCancel: {
+      QLThumbnailGenerator.shared.cancel(box.request)
+    }
   }
 
   private static func filePath(for clip: ClipSummary) -> String {
