@@ -1,6 +1,7 @@
 import AppKit
 import ClipDomain
 import Foundation
+import QuickPasteFeature
 import SwiftUI
 import Testing
 
@@ -580,6 +581,391 @@ struct LibraryModelTests {
     #expect(model.transformMessage == "Unable to save the result")
   }
 
+  // MARK: - Library as the clipboard surface (trial, ADR 0009)
+
+  private struct Surface {
+    let model: LibraryModel
+    let repository: LibraryRepositorySpy
+    /// Retained here because `LibraryModel.delivery` is weak.
+    let delivery: LibraryDeliverySpy
+  }
+
+  private func makeSurface(
+    _ results: [ClipSummary],
+    filtersByText: Bool = false,
+    onDismiss: @escaping @MainActor (Bool) -> Void = { _ in }
+  ) -> Surface {
+    let repository = LibraryRepositorySpy(results: results, filtersByText: filtersByText)
+    let delivery = LibraryDeliverySpy()
+    let model = LibraryModel(repository: repository)
+    model.setDelivery(delivery, onDismiss: onDismiss)
+    return Surface(model: model, repository: repository, delivery: delivery)
+  }
+
+  @Test("a summon opens History with the first result selected, whatever was open before")
+  func summonResetsToHistory() async {
+    let pinned = summary(kind: .text, text: "pinned", isPinned: true)
+    let recent = summary(kind: .text, text: "recent")
+    let surface = makeSurface([pinned, recent])
+    await surface.model.select(section: .images)
+    surface.model.select(id: recent.id)
+
+    await surface.model.summon().value
+
+    #expect(surface.model.section == .history)
+    #expect(surface.model.selectedID == pinned.id)
+    #expect(await surface.repository.searchQueries().last?.filters == [])
+  }
+
+  @Test("Return delivers the selection, records a use and dismisses")
+  func deliveryRecordsUse() async {
+    let clip = summary(kind: .text, text: "hello")
+    var dismissed = false
+    let surface = makeSurface([clip]) { _ in dismissed = true }
+    await surface.model.summon().value
+
+    await surface.model.activateSelected(mode: .copyOnly)
+
+    #expect(surface.delivery.delivered.map(\.id) == [clip.id])
+    #expect(surface.delivery.modes == [.copyOnly])
+    #expect(await surface.repository.usedIDs() == [clip.id])
+    #expect(dismissed)
+  }
+
+  @Test("a delivery that fails, such as a missing image, records no use and stays open")
+  func failedDeliveryRecordsNoUse() async {
+    let image = summary(kind: .image)
+    var dismissed = false
+    let surface = makeSurface([image]) { _ in dismissed = true }
+    surface.delivery.fails = true
+    await surface.model.summon().value
+
+    await surface.model.activateSelected(mode: .primary)
+
+    #expect(await surface.repository.usedIDs().isEmpty)
+    #expect(!dismissed)
+    #expect(surface.model.deliveryError != nil)
+  }
+
+  @Test("Return pressed before a summon's results land pastes the first new result")
+  func returnDuringSummonLoad() async {
+    let clip = summary(kind: .text, text: "newest")
+    let surface = makeSurface([clip])
+
+    let load = surface.model.summon()
+    await surface.model.activateSelected()
+    await load.value
+
+    #expect(surface.delivery.delivered.map(\.id) == [clip.id])
+  }
+
+  @Test("a summon drops the last session's list at once, so arrows can't pick from it")
+  func summonDropsStaleList() async {
+    let clip = summary(kind: .text, text: "one")
+    let surface = makeSurface([clip])
+    await surface.model.summon().value
+
+    let load = surface.model.summon()
+    surface.model.moveSelection(by: 1)
+
+    #expect(surface.model.items.isEmpty)
+    #expect(surface.model.isLoading)
+    #expect(surface.model.selectedID == nil)
+    await load.value
+  }
+
+  @Test("deleting the selected clip selects its neighbour, so Return still has a clip")
+  func deleteKeepsASelection() async {
+    let first = summary(kind: .text, text: "one")
+    let second = summary(kind: .text, text: "two")
+    let third = summary(kind: .text, text: "three")
+    let surface = makeSurface([first, second, third])
+    await surface.model.summon().value
+    surface.model.select(id: second.id)
+
+    await surface.model.delete(id: second.id)
+    #expect(surface.model.selectedID == third.id)
+    await surface.model.delete(id: third.id)
+    #expect(surface.model.selectedID == first.id)
+  }
+
+  @Test(
+    "Return right after typing delivers the typed query's result, never the old selection",
+    arguments: [ClipDeliveryMode.primary, .copyOnly])
+  func returnAfterTypingUsesCurrentQuery(mode: ClipDeliveryMode) async {
+    let alpha = summary(kind: .text, text: "alpha")
+    let bravo = summary(kind: .text, text: "bravo")
+    let surface = makeSurface([alpha, bravo], filtersByText: true)
+    await surface.model.summon().value
+    #expect(surface.model.selectedID == alpha.id)
+
+    surface.model.updateQuery("bravo")  // still inside the debounce
+    await surface.model.activateSelected(mode: mode)
+
+    #expect(surface.delivery.delivered.map(\.id) == [bravo.id])
+    #expect(surface.delivery.modes == [mode])
+  }
+
+  @Test("Return after typing a query with no matches writes nothing and stays open")
+  func returnAfterTypingNoMatches() async {
+    let alpha = summary(kind: .text, text: "alpha")
+    var dismissed = false
+    let surface = makeSurface([alpha], filtersByText: true) { _ in dismissed = true }
+    await surface.model.summon().value
+
+    surface.model.updateQuery("zulu")
+    await surface.model.activateSelected()
+
+    #expect(surface.delivery.delivered.isEmpty)
+    #expect(await surface.repository.usedIDs().isEmpty)
+    #expect(!dismissed)
+  }
+
+  @Test("⌘1–9 right after typing counts rows of the typed query's results")
+  func numberAfterTypingUsesCurrentQuery() async {
+    let alpha = summary(kind: .text, text: "alpha")
+    let bravo = summary(kind: .text, text: "bravo")
+    let surface = makeSurface([alpha, bravo], filtersByText: true)
+    await surface.model.summon().value
+
+    surface.model.updateQuery("bravo")
+    await surface.model.activate(index: 1)
+    #expect(surface.delivery.delivered.isEmpty)
+
+    await surface.model.activate(index: 0)
+    #expect(surface.delivery.delivered.map(\.id) == [bravo.id])
+  }
+
+  @Test(
+    "Return still delivers when another History load (the view's first show) supersedes the summon's"
+  )
+  func supersededSummonLoad() async {
+    let clip = summary(kind: .text, text: "newest")
+    let surface = makeSurface([clip])
+
+    let gate = Gate()
+    await surface.repository.suspendSearch(call: 2, gate: gate)
+
+    let load = surface.model.summon()
+    let viewRefresh = Task { await surface.model.refresh() }  // search 2, held
+    let paste = Task { await surface.model.activateSelected() }
+    await load.value  // the summon's own load lands, superseded
+    await Task.yield()
+    await gate.open()
+    await viewRefresh.value
+    await paste.value
+
+    #expect(surface.delivery.delivered.map(\.id) == [clip.id])
+  }
+
+  @Test("Return right after opening a collection waits for its items")
+  func returnAfterOpeningCollection() async throws {
+    let recent = summary(kind: .text, text: "recent")
+    let saved = summary(kind: .text, text: "saved")
+    let surface = makeSurface([recent, saved])
+    await surface.model.summon().value
+    await surface.model.createCollection(name: "Snippets")
+    let collectionID = try #require(surface.model.collections.first?.id)
+    await surface.model.addToCollection(collectionID: collectionID, clipID: saved.id)
+
+    let gate = OCRReadGate()
+    await surface.repository.suspendNextCollectionRead(gate: gate)
+
+    let open = Task { await surface.model.selectCollection(id: collectionID) }
+    await gate.waitUntilEntered()
+    try #require(surface.model.isLoading)  // the collection's load is in flight
+    let paste = Task { await surface.model.activateSelected() }
+    await Task.yield()
+    await gate.release()
+    await open.value
+    await paste.value
+
+    #expect(surface.delivery.delivered.map(\.id) == [saved.id])
+  }
+
+  @Test("text typed after Return doesn't change the clip Return picked")
+  func typingAfterReturn() async throws {
+    let alpha = summary(kind: .text, text: "alpha")
+    let bravo = summary(kind: .text, text: "bravo")
+    let surface = makeSurface([alpha, bravo], filtersByText: true)
+    await surface.model.summon().value
+
+    surface.model.updateQuery("bravo")
+    let paste = Task { await surface.model.activateSelected() }
+    await Task.yield()
+    try #require(surface.model.isDelivering)  // Return is waiting for "bravo"
+    surface.model.updateQuery("bravo next words")
+    await paste.value
+
+    #expect(surface.delivery.delivered.map(\.id) == [bravo.id])
+  }
+
+  @Test("⇧↩ right after typing queues the typed query's selection")
+  func queueAfterTypingUsesCurrentQuery() async {
+    let alpha = summary(kind: .text, text: "alpha")
+    let bravo = summary(kind: .text, text: "bravo")
+    let surface = makeSurface([alpha, bravo], filtersByText: true)
+    await surface.model.summon().value
+
+    surface.model.updateQuery("bravo")
+
+    #expect(await surface.model.settledSelectionID() == bravo.id)
+  }
+
+  @Test(
+    "picking a collection cancels and clears a pending typed search, so Return uses the collection")
+  func collectionClearsTypedSearch() async throws {
+    let alpha = summary(kind: .text, text: "alpha")
+    let saved = summary(kind: .text, text: "saved")
+    let surface = makeSurface([alpha, saved], filtersByText: true)
+    await surface.model.summon().value
+    await surface.model.createCollection(name: "Snippets")
+    let collectionID = try #require(surface.model.collections.first?.id)
+    await surface.model.addToCollection(collectionID: collectionID, clipID: saved.id)
+    surface.model.updateQuery("alp")
+    let clears = surface.model.searchClearRevision
+
+    await surface.model.selectCollection(id: collectionID)
+    #expect(surface.model.searchClearRevision == clears + 1)
+    surface.model.updateQuery("")  // the view clears its field
+    await surface.model.activateSelected()
+
+    #expect(surface.delivery.delivered.map(\.id) == [saved.id])
+  }
+
+  @Test("⇧↩ queues the selection for the text at the press, not text typed after it")
+  func queueSnapshotsTypedText() async {
+    let alpha = summary(kind: .text, text: "alpha")
+    let bravo = summary(kind: .text, text: "bravo")
+    let surface = makeSurface([alpha, bravo], filtersByText: true)
+    await surface.model.summon().value
+
+    surface.model.updateQuery("bravo")
+    let queued = Task { await surface.model.settledSelectionID() }
+    await Task.yield()  // if it hadn't started waiting, the later text would win
+    surface.model.updateQuery("bravo next words")
+
+    #expect(await queued.value == bravo.id)
+  }
+
+  @Test("a Return pressed while ⇧↩ waits for results still delivers")
+  func returnWhileQueueWaits() async {
+    let alpha = summary(kind: .text, text: "alpha")
+    let bravo = summary(kind: .text, text: "bravo")
+    let surface = makeSurface([alpha, bravo], filtersByText: true)
+    await surface.model.summon().value
+
+    surface.model.updateQuery("bravo")
+    let queued = Task { await surface.model.settledSelectionID() }
+    await Task.yield()
+    await surface.model.activateSelected()
+
+    #expect(await queued.value == bravo.id)
+    #expect(surface.delivery.delivered.map(\.id) == [bravo.id])
+  }
+
+  @Test("a second ⇧↩ while the first waits queues nothing more")
+  func secondQueueWhileWaiting() async {
+    let bravo = summary(kind: .text, text: "bravo")
+    let surface = makeSurface([bravo], filtersByText: true)
+    await surface.model.summon().value
+
+    surface.model.updateQuery("bravo")
+    let first = Task { await surface.model.settledSelectionID() }
+    await Task.yield()
+    let second = await surface.model.settledSelectionID()
+
+    #expect(await first.value == bravo.id)
+    #expect(second == nil)
+  }
+
+  @Test("a failed delivery keeps its error even if the person typed meanwhile")
+  func failedDeliveryKeepsErrorAfterTyping() async {
+    let alpha = summary(kind: .text, text: "alpha")
+    let surface = makeSurface([alpha], filtersByText: true)
+    surface.delivery.fails = true
+    await surface.model.summon().value
+    surface.delivery.during = { surface.model.updateQuery("al") }
+
+    await surface.model.activateSelected()
+
+    #expect(surface.model.deliveryError != nil)
+  }
+
+  @Test("text typed during a paste that closed the window still applies when sent again")
+  func droppedTypingAppliesLater() async {
+    let alpha = summary(kind: .text, text: "alpha")
+    let bravo = summary(kind: .text, text: "bravo")
+    let surface = makeSurface([alpha, bravo], filtersByText: true)
+    await surface.model.summon().value
+    surface.delivery.during = { surface.model.updateQuery("bravo") }
+    await surface.model.activateSelected()  // pastes alpha; "bravo" is dropped
+    surface.delivery.during = nil
+
+    surface.model.updateQuery("bravo")  // the field still reads "bravo"
+    await surface.model.activateSelected()
+
+    #expect(surface.delivery.delivered.map(\.id) == [alpha.id, bravo.id])
+  }
+
+  @Test("focus leaving Copyloom mid-delivery refuses the hand-back and doesn't restore focus")
+  func focusLossStopsHandBack() async {
+    let clip = summary(kind: .text, text: "hello")
+    var restoredFocus: Bool?
+    let surface = makeSurface([clip]) { restoredFocus = $0 }
+    await surface.model.summon().value
+    var handedBack: Bool?
+    // The person switches apps while the payload or permission is read.
+    surface.delivery.during = {
+      surface.model.appDidResignActive()
+      handedBack = surface.model.beginHandBack()
+    }
+
+    await surface.model.activateSelected()
+
+    #expect(handedBack == false)
+    #expect(restoredFocus == false)
+    #expect(surface.model.pasteTargetName == nil)
+  }
+
+  @Test("the planned hand-back to the target isn't mistaken for the person leaving")
+  func plannedHandBack() async {
+    let clip = summary(kind: .text, text: "hello")
+    var restoredFocus: Bool?
+    let surface = makeSurface([clip]) { restoredFocus = $0 }
+    await surface.model.summon().value
+    var handedBack: Bool?
+    // The coordinator asks, then activating the target deactivates Copyloom.
+    surface.delivery.during = {
+      handedBack = surface.model.beginHandBack()
+      surface.model.appDidResignActive()
+    }
+
+    await surface.model.activateSelected()
+
+    #expect(handedBack == true)
+    #expect(restoredFocus == true)
+  }
+
+  @Test("arrows move within the results; ⌘1–9 on a row that doesn't exist does nothing")
+  func keyboardSelection() async {
+    let first = summary(kind: .text, text: "one")
+    let second = summary(kind: .text, text: "two")
+    let surface = makeSurface([first, second])
+    await surface.model.summon().value
+
+    surface.model.moveSelection(by: 1)
+    #expect(surface.model.selectedID == second.id)
+    surface.model.moveSelection(by: 5)
+    #expect(surface.model.selectedID == second.id)
+    surface.model.moveSelection(by: -1)
+    #expect(surface.model.selectedID == first.id)
+
+    await surface.model.activate(index: 2)
+    #expect(surface.delivery.delivered.isEmpty)
+    #expect(surface.model.selectedID == first.id)
+  }
+
   private func summary(
     kind: ClipKind, text: String = "fixture", isFavorite: Bool = false, isPinned: Bool = false
   )
@@ -674,6 +1060,7 @@ private actor LibraryRepositorySpy: ClipRepository {
   private var pins: [(UUID, Bool)] = []
   private var favorites: [(UUID, Bool)] = []
   private var deleted: [UUID] = []
+  private var uses: [UUID] = []
   private var collections: [ClipCollection]
   private var members: [UUID: Set<UUID>] = [:]
   private var tagMap: [UUID: Set<String>] = [:]
@@ -688,9 +1075,14 @@ private actor LibraryRepositorySpy: ClipRepository {
   private var savedTexts: [AcceptedTextClip] = []
   private var failSaves = false
   private var favoriteGate: Gate?
+  private var searchGates: [Int: Gate] = [:]
+  private var collectionGate: OCRReadGate?
 
-  init(results: [ClipSummary], presetQueries: [SavedQuery] = []) {
+  private let filtersByText: Bool
+
+  init(results: [ClipSummary], presetQueries: [SavedQuery] = [], filtersByText: Bool = false) {
     self.results = results
+    self.filtersByText = filtersByText
     self.collections = []
     self.saved = presetQueries
   }
@@ -761,6 +1153,12 @@ private actor LibraryRepositorySpy: ClipRepository {
 
   func suspendFavorite(gate: Gate) { favoriteGate = gate }
 
+  /// Holds the `call`-th search (1-based) until the gate opens.
+  func suspendSearch(call: Int, gate: Gate) { searchGates[call] = gate }
+
+  /// Holds the next `collectionClips` read until the gate releases.
+  func suspendNextCollectionRead(gate: OCRReadGate) { collectionGate = gate }
+
   func deleteExpired(before cutoff: Date) async throws -> Int { 0 }
 
   func purgeDeleted(before cutoff: Date) async throws -> Int { 0 }
@@ -797,6 +1195,10 @@ private actor LibraryRepositorySpy: ClipRepository {
 
   func collectionClips(collectionID: UUID, limit: Int) async throws -> [ClipSummary] {
     collectionReads.append(collectionID)
+    if let gate = collectionGate {
+      collectionGate = nil
+      await gate.wait()
+    }
     let allowed = members[collectionID] ?? []
     return results.filter { allowed.contains($0.id) }.prefix(limit).map { $0 }
   }
@@ -851,7 +1253,11 @@ private actor LibraryRepositorySpy: ClipRepository {
   }
 
   func listQueries() async throws -> [SavedQuery] { saved }
-  func recordUse(id: UUID, at date: Date) async throws {}
+  func recordUse(id: UUID, at date: Date) async throws {
+    uses.append(id)
+  }
+
+  func usedIDs() -> [UUID] { uses }
 
   func delete(id: UUID, at date: Date) async throws {
     deleted.append(id)
@@ -863,7 +1269,17 @@ private actor LibraryRepositorySpy: ClipRepository {
 
   func search(_ query: SearchQuery, limit: Int) async throws -> [ClipSummary] {
     queries.append(query)
-    return Array(results.prefix(limit))
+    if let gate = searchGates.removeValue(forKey: queries.count) { await gate.wait() }
+    let terms = query.text.map {
+      switch $0 {
+      case .term(let text), .phrase(let text): text.lowercased()
+      }
+    }
+    let matches =
+      filtersByText
+      ? results.filter { clip in terms.allSatisfy { clip.text.lowercased().contains($0) } }
+      : results
+    return Array(matches.prefix(limit))
   }
 
   func searchQueries() -> [SearchQuery] { queries }
@@ -873,6 +1289,23 @@ private actor LibraryRepositorySpy: ClipRepository {
   func favoriteMutations() -> [(UUID, Bool)] { favorites }
 
   func deletedIDs() -> [UUID] { deleted }
+}
+
+@MainActor
+private final class LibraryDeliverySpy: ClipDelivering {
+  struct Failure: Error {}
+  var delivered: [ClipSummary] = []
+  var modes: [ClipDeliveryMode] = []
+  var fails = false
+  /// Runs mid-delivery: the person switching apps, or the coordinator's hand-back.
+  var during: (@MainActor () -> Void)?
+
+  func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {
+    during?()
+    if fails { throw Failure() }
+    delivered.append(clip)
+    modes.append(mode)
+  }
 }
 
 private actor OCRReadGate {

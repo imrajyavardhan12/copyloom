@@ -5,6 +5,7 @@ import ClipTransforms
 import Foundation
 import ImageIO
 import Observation
+import QuickPasteFeature
 
 /// Sidebar sections with real query backing. Files/Code/Colors are absent on
 /// purpose: no detection backs them yet, and this model never shows a section
@@ -226,6 +227,14 @@ public final class LibraryModel {
   public private(set) var exportState: LibraryExportState = .idle
   public private(set) var importState: LibraryImportState = .idle
   public private(set) var importProgress: LibraryImportProgress?
+  /// The app a paste would go to, by name, when the Library is the
+  /// clipboard surface and automatic paste is available (ADR 0009 trial).
+  public var pasteTargetName: String?
+  /// Fixed text when the last delivery failed; never clip content.
+  public private(set) var deliveryError: String?
+  /// Bumped when a summon or a new scope replaces the typed query on the
+  /// clipboard surface, so the view clears its search field.
+  public private(set) var searchClearRevision = 0
 
   @ObservationIgnored private let repository: any ClipRepository
   @ObservationIgnored private let parser: SearchQueryParser
@@ -247,6 +256,26 @@ public final class LibraryModel {
   // Same lazy-thumbnail shape as Quick Paste's model; the two converge when
   // a shared integration module lands (see ADR-0005).
   @ObservationIgnored private let thumbnails = NSCache<NSUUID, NSImage>()
+  // Weak: the App's window controller is the delivery and owns this model.
+  @ObservationIgnored private weak var delivery: (any ClipDelivering)?
+  @ObservationIgnored private var onDismiss: @MainActor (Bool) -> Void = { _ in }
+  @ObservationIgnored public private(set) var isDelivering = false
+  /// The text the list is (or will be) searching. Nil after deferred text
+  /// was dropped: the next text sent is applied, even if unchanged.
+  @ObservationIgnored private var requestedQuery: String? = ""
+  /// The typed query's debounce, until its search starts. Only this wait is
+  /// ever cancelled: a cancelled read would show a load error until the
+  /// newer results arrive.
+  @ObservationIgnored private var queryDebounce: Task<Void, Never>?
+  /// A ⇧↩ waiting for the list to settle (only one at a time).
+  @ObservationIgnored private var isQueueing = false
+  /// Text typed while a Return, ⌘1–9 or ⇧↩ waits: applied once all of them
+  /// end, or dropped if a paste closes the window meanwhile.
+  @ObservationIgnored private var queryDeferred = false
+  /// Deliveries (and ⇧↩) waiting for the list to settle: no load running,
+  /// no debounce pending. Every list load ends in `finishLoading`.
+  @ObservationIgnored private var settleWaiters: [CheckedContinuation<Void, Never>] = []
+  @ObservationIgnored private var handBack: HandBackState = .allowed
 
   public init(
     repository: any ClipRepository,
@@ -296,6 +325,7 @@ public final class LibraryModel {
   }
 
   public func select(section: LibrarySection) async {
+    cancelPendingQuery()
     self.section = section
     activeCollectionID = nil
     activeSmartQueryID = nil
@@ -316,6 +346,7 @@ public final class LibraryModel {
   }
 
   public func selectCollection(id: UUID) async {
+    cancelPendingQuery()
     activeCollectionID = id
     activeSmartQueryID = nil
     selectedID = nil
@@ -323,6 +354,7 @@ public final class LibraryModel {
   }
 
   public func selectSmart(id: UUID) async {
+    cancelPendingQuery()
     activeSmartQueryID = id
     activeCollectionID = nil
     selectedID = nil
@@ -493,13 +525,189 @@ public final class LibraryModel {
       requestGeneration &+= 1
       items = []
       selectedID = nil
-      isLoading = false
+      finishLoading()
       errorMessage = "Invalid search query"
     }
   }
 
   public func select(id: UUID?) {
     selectedID = id
+    deliveryError = nil
+  }
+
+  // MARK: - Clipboard surface (ADR 0009 trial)
+
+  /// Whether Return delivers the selection (paste back, or copy).
+  public var acceptsDelivery: Bool { delivery != nil }
+
+  /// Makes the Library deliver clips the way Quick Paste does: through the
+  /// same coordinator, recording a use and dismissing on success. The
+  /// dismissal is told whether focus may go back to the target.
+  public func setDelivery(
+    _ delivery: (any ClipDelivering)?, onDismiss: @escaping @MainActor (Bool) -> Void
+  ) {
+    self.delivery = delivery
+    self.onDismiss = onDismiss
+  }
+
+  /// A fresh summon: History, no search, the first result selected (by
+  /// `replaceItems`). The reset is immediate and the list stays empty until
+  /// History loads; the returned load is what a Return or ⌘1–9 pressed
+  /// meanwhile waits for.
+  @discardableResult
+  public func summon() -> Task<Void, Never> {
+    section = .history
+    activeCollectionID = nil
+    activeSmartQueryID = nil
+    // Nothing from the last session to show or pick while History loads; a
+    // load still running from it is now stale.
+    requestGeneration &+= 1
+    items = []
+    isLoading = true
+    selectedID = nil
+    deliveryError = nil
+    errorMessage = nil
+    cancelPendingQuery()
+    return Task { await refresh() }
+  }
+
+  /// The search text as typed. Debounced (40 ms as the clipboard surface,
+  /// Quick Paste's; 150 ms otherwise). A Return, ⌘1–9 or ⇧↩ pressed meanwhile
+  /// waits for these results, debounce included; text typed after it is
+  /// applied once that delivery ends. Unchanged text is ignored.
+  public func updateQuery(_ text: String) {
+    guard text != requestedQuery else { return }
+    requestedQuery = text
+    if isDelivering || isQueueing {
+      queryDeferred = true
+    } else {
+      scheduleQuery()
+    }
+  }
+
+  /// The selection once the list has settled, for the text at the press
+  /// (⇧↩ queues this one). Like a delivery, later typing waits; a second
+  /// ⇧↩ meanwhile gets nil. It doesn't hold up Return, Escape or a summon.
+  public func settledSelectionID() async -> UUID? {
+    guard !isQueueing else { return nil }
+    isQueueing = true
+    defer {
+      isQueueing = false
+      pickEnded()
+    }
+    await waitUntilSettled()
+    return selectedID
+  }
+
+  private func scheduleQuery() {
+    queryDebounce?.cancel()
+    let text = requestedQuery ?? ""
+    let delay: Duration = acceptsDelivery ? .milliseconds(40) : .milliseconds(150)
+    queryDebounce = Task {
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled else { return }
+      queryDebounce = nil
+      // Starts loading before it first suspends, so the list never looks
+      // settled in between.
+      await search(text)
+    }
+  }
+
+  /// A new scope (summon, section, collection) replaces the typed query,
+  /// pending or deferred. As the clipboard surface the field is cleared too,
+  /// so what it shows is what Return uses.
+  private func cancelPendingQuery() {
+    queryDebounce?.cancel()
+    queryDebounce = nil
+    queryDeferred = false
+    requestedQuery = ""
+    if acceptsDelivery { searchClearRevision &+= 1 }
+  }
+
+  /// Once no Return, ⌘1–9 or ⇧↩ is waiting, apply text typed meanwhile.
+  private func pickEnded() {
+    guard !isDelivering, !isQueueing, queryDeferred else { return }
+    queryDeferred = false
+    scheduleQuery()
+  }
+
+  private func waitUntilSettled() async {
+    while isLoading || queryDebounce != nil {
+      await withCheckedContinuation { settleWaiters.append($0) }
+    }
+  }
+
+  private func finishLoading() {
+    isLoading = false
+    guard queryDebounce == nil else { return }
+    let waiters = settleWaiters
+    settleWaiters = []
+    for waiter in waiters { waiter.resume() }
+  }
+
+  /// Copyloom stopped being the active app. During a delivery, before its
+  /// hand-back, that is the person choosing another app: the paste becomes a
+  /// copy and focus isn't handed back (T5). Either way, no more paste offer.
+  public func appDidResignActive() {
+    pasteTargetName = nil
+    if isDelivering, handBack == .allowed { handBack = .refused }
+  }
+
+  /// Asked by the paste engine just before it activates the target: whether
+  /// focus is still Copyloom's to hand back.
+  public func beginHandBack() -> Bool {
+    guard isDelivering, handBack != .refused else { return false }
+    handBack = .started
+    return true
+  }
+
+  public func moveSelection(by offset: Int) {
+    guard !items.isEmpty else { return }
+    let current = items.firstIndex(where: { $0.id == selectedID }) ?? (offset > 0 ? -1 : 0)
+    select(id: items[min(max(current + offset, 0), items.count - 1)].id)
+  }
+
+  /// Selects and delivers the row at `index` (⌘1–9); a row that doesn't
+  /// exist does nothing.
+  public func activate(index: Int) async {
+    await deliver(mode: .primary) {
+      guard items.indices.contains(index) else { return nil }
+      selectedID = items[index].id
+      return items[index]
+    }
+  }
+
+  public func activateSelected(mode: ClipDeliveryMode = .primary) async {
+    await deliver(mode: mode) { selectedClip }
+  }
+
+  /// Marks the delivery in progress before waiting for the list to settle,
+  /// so Escape and a new summon wait for it too; then picks the clip from
+  /// those results. No clip (no matches, no such row): nothing is written.
+  private func deliver(mode: ClipDeliveryMode, pick: () -> ClipSummary?) async {
+    guard delivery != nil, !isDelivering else { return }
+    isDelivering = true
+    handBack = .allowed
+    defer {
+      isDelivering = false
+      pickEnded()
+    }
+    await waitUntilSettled()
+    guard let delivery, let clip = pick() else { return }
+    deliveryError = nil
+    do {
+      try await delivery.deliver(clip, mode: mode)
+    } catch {
+      // Nothing was written (a missing image file, say): no use, stay open.
+      deliveryError = "Unable to deliver the selected clip"
+      return
+    }
+    try? await repository.recordUse(id: clip.id, at: now())
+    if queryDeferred {
+      queryDeferred = false
+      requestedQuery = nil
+    }
+    onDismiss(handBack != .refused)
   }
 
   public func toggleFavorite(id: UUID) async {
@@ -530,8 +738,13 @@ public final class LibraryModel {
   public func delete(id: UUID) async {
     do {
       try await repository.delete(id: id, at: now())
+      let index = items.firstIndex(where: { $0.id == id })
       items.removeAll(where: { $0.id == id })
-      if selectedID == id { selectedID = nil }
+      if selectedID == id {
+        // As the clipboard surface, Return always has a clip: the neighbour.
+        select(
+          id: acceptsDelivery && !items.isEmpty ? items[min(index ?? 0, items.count - 1)].id : nil)
+      }
       errorMessage = nil
     } catch {
       errorMessage = "Unable to delete the clip"
@@ -846,7 +1059,7 @@ public final class LibraryModel {
       requestGeneration &+= 1
       items = []
       selectedID = nil
-      isLoading = false
+      finishLoading()
       errorMessage = "This saved query needs an update"
       return
     }
@@ -860,7 +1073,7 @@ public final class LibraryModel {
       requestGeneration &+= 1
       items = []
       selectedID = nil
-      isLoading = false
+      finishLoading()
       errorMessage = "This saved query no longer parses"
     }
   }
@@ -886,6 +1099,8 @@ public final class LibraryModel {
       if let selectedID, !newItems.contains(where: { $0.id == selectedID }) {
         self.selectedID = nil
       }
+      // As the clipboard surface, Return always has a clip to deliver.
+      if acceptsDelivery, self.selectedID == nil { self.selectedID = newItems.first?.id }
     } catch {
       guard generation == requestGeneration else { return }
       items = []
@@ -893,8 +1108,14 @@ public final class LibraryModel {
       errorMessage = "Unable to load local history"
     }
     guard generation == requestGeneration else { return }
-    isLoading = false
+    finishLoading()
   }
+}
+
+private enum HandBackState {
+  case allowed
+  case refused
+  case started
 }
 
 private struct TransformSession {

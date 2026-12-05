@@ -44,7 +44,8 @@ let package = Package(
         .target(name: "ClipArchive"),
         .target(name: "LoginItemFeature"),
         .target(
-            name: "LibraryFeature", dependencies: ["ClipDomain", "ClipSearch", "ClipTransforms"]),
+            name: "LibraryFeature",
+            dependencies: ["ClipDomain", "ClipSearch", "ClipTransforms", "QuickPasteFeature"]),
         .executableTarget(name: "CopyloomCorpusGenerator"),
         .executableTarget(
             name: "CopyloomBenchmarks",
@@ -86,7 +87,7 @@ let package = Package(
         ),
         .testTarget(
             name: "LibraryFeatureTests",
-            dependencies: ["ClipDomain", "LibraryFeature"]
+            dependencies: ["ClipDomain", "LibraryFeature", "QuickPasteFeature"]
         ),
         .testTarget(
             name: "LoginItemFeatureTests",
