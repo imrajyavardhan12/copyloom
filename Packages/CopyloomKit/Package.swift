@@ -24,7 +24,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/groue/GRDB.swift.git",
-            exact: "7.12.0"
+            exact: "7.12.1"
         )
     ],
     targets: [
