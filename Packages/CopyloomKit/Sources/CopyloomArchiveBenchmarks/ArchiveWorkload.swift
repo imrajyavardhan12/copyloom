@@ -48,7 +48,8 @@ struct ArchiveWorkload {
         },
         inspectImage: { data, uti in
           guard
-            case .allow(let width, let height) = await Self.imageGate.evaluate(data: data, uti: uti)
+            case .allow(let width, let height, _) = await Self.imageGate.evaluate(
+              data: data, uti: uti)
           else { return nil }
           return ImageInspection(width: width, height: height)
         }))
@@ -126,7 +127,7 @@ struct ArchiveWorkload {
     for index in 0..<images {
       let data = try SyntheticImage.png(index: index)
       guard
-        case .allow(let width, let height) = await Self.imageGate.evaluate(
+        case .allow(let width, let height, _) = await Self.imageGate.evaluate(
           data: data, uti: "public.png")
       else { throw BenchmarkFailure("synthetic_image_gate") }
       _ = try await repository.saveAcceptedImage(

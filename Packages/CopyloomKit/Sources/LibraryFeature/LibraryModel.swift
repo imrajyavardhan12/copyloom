@@ -1007,11 +1007,12 @@ public final class LibraryModel {
     guard clip.kind == .image else { return nil }
     let key = clip.id as NSUUID
     if let cached = thumbnails.object(forKey: key) { return cached }
-    guard let data = try? await repository.attachmentData(for: clip.id),
-      let thumbnail = Self.makeThumbnail(from: data, maxPixelSize: 512)
-    else {
-      return nil
-    }
+    guard let data = try? await repository.attachmentData(for: clip.id) else { return nil }
+    let cgImage = await Task.detached(priority: .userInitiated) {
+      Self.makeThumbnailCGImage(from: data, maxPixelSize: 512)
+    }.value
+    guard let cgImage else { return nil }
+    let thumbnail = NSImage(cgImage: cgImage, size: .zero)
     thumbnails.setObject(thumbnail, forKey: key)
     return thumbnail
   }
@@ -1025,22 +1026,25 @@ public final class LibraryModel {
     else {
       return nil
     }
-    return Self.makeThumbnail(from: data, maxPixelSize: 1_600)
+    let cgImage = await Task.detached(priority: .userInitiated) {
+      Self.makeThumbnailCGImage(from: data, maxPixelSize: 1_600)
+    }.value
+    return cgImage.map { NSImage(cgImage: $0, size: .zero) }
   }
 
-  private static func makeThumbnail(from data: Data, maxPixelSize: Int) -> NSImage? {
+  private nonisolated static func makeThumbnailCGImage(from data: Data, maxPixelSize: Int)
+    -> CGImage?
+  {
     let options: CFDictionary =
       [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         kCGImageSourceCreateThumbnailWithTransform: true,
       ] as CFDictionary
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-    else {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
       return nil
     }
-    return NSImage(cgImage: thumbnail, size: .zero)
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
   }
 
   private func runCollectionListing(id: UUID) async {

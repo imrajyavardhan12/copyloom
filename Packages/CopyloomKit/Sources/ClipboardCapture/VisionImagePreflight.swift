@@ -103,14 +103,15 @@ public struct VisionImagePreflight: ImagePrivacyPreflight, Sendable {
         return .skip(.preflightTimeout)
       }
     }
-    guard detector.inspect(observations.joined(separator: "\n")) == .safe else {
+    let recognizedText = observations.joined(separator: "\n")
+    guard detector.inspect(recognizedText) == .safe else {
       return .skip(.sensitiveContent)
     }
     // Refusing header-bearing images is consistent: the text path refuses
     // the same headers. See `OCRPEMHeaderCheck` for why this is separate.
-    guard !OCRPEMHeaderCheck.matches(observations.joined(separator: "\n")) else {
+    guard !OCRPEMHeaderCheck.matches(recognizedText) else {
       return .skip(.sensitiveContent)
     }
-    return .allow(width: size.width, height: size.height)
+    return .allow(width: size.width, height: size.height, recognizedText: recognizedText)
   }
 }

@@ -318,4 +318,48 @@ struct OCRSearchTests {
     // Pre-OCR text rows survive the FTS rebuild untouched.
     #expect(try await upgraded.health().fts5IntegrityCheckPassed)
   }
+
+  @Test("preflight-scanned image indexes OCR directly without enqueueing a duplicate scan")
+  func preflightRecognizedTextIndexesDirectly() async throws {
+    let (database, directory) = try isolatedDatabase()
+    defer { close(database, directory) }
+
+    let id = UUID()
+    _ = try await database.repository.saveAcceptedImage(
+      AcceptedImageClip(
+        id: id,
+        data: Data([0x89, 0x50, 0x4E, 0x47, 0x09]),
+        uti: "public.png",
+        width: 2,
+        height: 2,
+        capturedAt: .now,
+        recognizedText: "invoice total 420"
+      )
+    )
+
+    #expect(
+      try await database.repository.ocrJob(for: id) == OCRJobInfo(status: .indexed, attempts: 0))
+    #expect(try await database.repository.pendingOCRJobCount() == 0)
+    let matches = try await database.repository.search(
+      SearchQuery(text: [.term("invoice")], filters: [.hasOCR]), limit: 20)
+    #expect(matches.map(\.id) == [id])
+
+    // Re-capturing onto a quarantined image never restores its OCR text.
+    try await database.repository.markOCRWithheld(clipID: id, at: .now)
+    _ = try await database.repository.saveAcceptedImage(
+      AcceptedImageClip(
+        id: UUID(),
+        data: Data([0x89, 0x50, 0x4E, 0x47, 0x09]),
+        uti: "public.png",
+        width: 2,
+        height: 2,
+        capturedAt: .now,
+        recognizedText: "invoice total 420"
+      )
+    )
+    #expect(try await database.repository.ocrJob(for: id)?.status == .withheld)
+    let afterWithheld = try await database.repository.search(
+      SearchQuery(text: [.term("invoice")], filters: []), limit: 20)
+    #expect(afterWithheld.isEmpty)
+  }
 }

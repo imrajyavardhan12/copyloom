@@ -94,18 +94,25 @@ public final class ClipboardCaptureService {
     guard pasteboard.changeCount == observedChangeCount else {
       return .skipped(.inconsistentSnapshot)
     }
-    return await accept(text, kind: policy.classifyKind(text), source: source)
+    return await accept(text, explicitKind: nil, source: source)
   }
 
   /// Every text clip, copied files' paths included: size ceiling, sensitive
-  /// detector, then storage.
-  private func accept(_ text: String, kind: ClipKind, source: ClipSource?) async -> CaptureOutcome {
+  /// detector, then storage. Scanning and classification run off the main actor
+  /// so multi-megabyte copies never stall the UI.
+  private func accept(
+    _ text: String, explicitKind: ClipKind?, source: ClipSource?
+  ) async -> CaptureOutcome {
     guard text.utf8.count <= configuration.maximumTextBytes else {
       return .skipped(.tooLarge)
     }
-    guard sensitiveContentDetector.inspect(text) == .safe else {
-      return .skipped(.sensitiveContent)
-    }
+    let detector = sensitiveContentDetector
+    let policy = policy
+    let kind: ClipKind? = await Task.detached(priority: .userInitiated) {
+      guard detector.inspect(text) == .safe else { return nil }
+      return explicitKind ?? policy.classifyKind(text)
+    }.value
+    guard let kind else { return .skipped(.sensitiveContent) }
     do {
       let summary = try await repository.saveAcceptedText(
         AcceptedTextClip(id: makeUUID(), kind: kind, text: text, capturedAt: now(), source: source)
@@ -127,7 +134,7 @@ public final class ClipboardCaptureService {
     switch await gate.evaluate(data: snapshot.data, uti: snapshot.uti) {
     case .skip(let reason):
       return .skipped(reason)
-    case .allow(let width, let height):
+    case .allow(let width, let height, let recognizedText):
       do {
         let summary = try await repository.saveAcceptedImage(
           AcceptedImageClip(
@@ -137,7 +144,8 @@ public final class ClipboardCaptureService {
             width: width,
             height: height,
             capturedAt: now(),
-            source: source
+            source: source,
+            recognizedText: recognizedText
           )
         )
         return .captured(summary)
@@ -158,6 +166,7 @@ public final class ClipboardCaptureService {
     guard pasteboard.changeCount == observedChangeCount else {
       return .skipped(.inconsistentSnapshot)
     }
-    return await accept(urls.map(\.path).joined(separator: "\n"), kind: .file, source: source)
+    return await accept(
+      urls.map(\.path).joined(separator: "\n"), explicitKind: .file, source: source)
   }
 }

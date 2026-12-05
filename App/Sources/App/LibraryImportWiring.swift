@@ -22,7 +22,8 @@ nonisolated enum LibraryImportWiring {
     ImportGates(
       acceptText: { text in textGate.kind(for: text).map(archiveKind) },
       inspectImage: { data, uti in
-        guard case .allow(let width, let height) = await imageGate.evaluate(data: data, uti: uti)
+        guard
+          case .allow(let width, let height, _) = await imageGate.evaluate(data: data, uti: uti)
         else {
           return nil
         }

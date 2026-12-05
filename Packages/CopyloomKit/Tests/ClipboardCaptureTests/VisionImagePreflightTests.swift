@@ -19,7 +19,7 @@ struct VisionImagePreflightTests {
 
     let verdict = await preflight.inspect(data: Self.blankPNG, uti: "public.png")
 
-    #expect(verdict == .allow(width: 1, height: 1))
+    #expect(verdict == .allow(width: 1, height: 1, recognizedText: "hello world"))
     #expect(await recognizer.calls == 1)
   }
 
@@ -55,7 +55,7 @@ struct VisionImagePreflightTests {
 
     let verdict = await preflight.inspect(data: Self.blankPNG, uti: "public.png")
 
-    #expect(verdict == .allow(width: 1, height: 1))
+    #expect(verdict == .allow(width: 1, height: 1, recognizedText: "how do private keys work?"))
   }
 
   @Test("refuses undecodable bytes without consulting OCR")

@@ -196,28 +196,27 @@ public final class QuickPasteModel {
     guard clip.kind == .image else { return nil }
     let key = clip.id as NSUUID
     if let cached = thumbnails.object(forKey: key) { return cached }
-    guard let data = try? await repository.attachmentData(for: clip.id),
-      let thumbnail = Self.makeThumbnail(from: data)
-    else {
-      return nil
-    }
+    guard let data = try? await repository.attachmentData(for: clip.id) else { return nil }
+    let cgImage = await Task.detached(priority: .userInitiated) {
+      Self.makeThumbnailCGImage(from: data)
+    }.value
+    guard let cgImage else { return nil }
+    let thumbnail = NSImage(cgImage: cgImage, size: .zero)
     thumbnails.setObject(thumbnail, forKey: key)
     return thumbnail
   }
 
-  private static func makeThumbnail(from data: Data) -> NSImage? {
+  private nonisolated static func makeThumbnailCGImage(from data: Data) -> CGImage? {
     let options: CFDictionary =
       [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceThumbnailMaxPixelSize: 256,
         kCGImageSourceCreateThumbnailWithTransform: true,
       ] as CFDictionary
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-    else {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
       return nil
     }
-    return NSImage(cgImage: thumbnail, size: .zero)
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
   }
 
   private func replaceItems(

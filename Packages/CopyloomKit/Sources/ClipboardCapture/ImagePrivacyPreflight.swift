@@ -3,7 +3,7 @@ import Foundation
 
 /// Judgment on one image snapshot.
 public enum ImagePreflightVerdict: Equatable, Sendable {
-  case allow(width: Int, height: Int)
+  case allow(width: Int, height: Int, recognizedText: String? = nil)
   case skip(CaptureSkipReason)
 }
 

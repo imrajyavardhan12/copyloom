@@ -281,26 +281,28 @@ struct GRDBClipRepository: ClipRepository, Sendable {
 
       try database.execute(
         sql: """
-          INSERT INTO search_documents (clip_id, body, updated_at, applications)
-          VALUES (?, ?, ?, ?)
+          INSERT INTO search_documents (clip_id, body, ocr, updated_at, applications)
+          VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(clip_id) DO UPDATE SET
               body = excluded.body,
               updated_at = excluded.updated_at,
               applications = excluded.applications
           """,
-        arguments: [clipRowID, "", capturedAt, applicationSearchText]
+        arguments: [clipRowID, "", clip.recognizedText ?? "", capturedAt, applicationSearchText]
       )
 
-      // Every stored image awaits one background OCR scan (M3 slice 4).
+      // When capture preflight already ran OCR and cleared sensitivity, mark
+      // the image indexed directly instead of running Vision a second time.
       // Duplicates collapsing onto an existing clip keep its queue state —
       // indexed stays indexed, quarantined stays quarantined.
+      let initialOCRStatus: OCRJobStatus = clip.recognizedText != nil ? .indexed : .pending
       try database.execute(
         sql: """
           INSERT INTO image_ocr_jobs (clip_id, status, attempts, updated_at)
           VALUES (?, ?, 0, ?)
           ON CONFLICT(clip_id) DO NOTHING
           """,
-        arguments: [clipRowID, OCRJobStatus.pending.rawValue, capturedAt]
+        arguments: [clipRowID, initialOCRStatus.rawValue, capturedAt]
       )
 
       return try Self.fetchSummary(clipRowID: clipRowID, database: database)

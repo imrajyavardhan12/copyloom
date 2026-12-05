@@ -95,7 +95,9 @@ public struct ClipSummary: Equatable, Identifiable, Sendable {
 
 /// An accepted image snapshot. `data` holds the canonical bytes that will be
 /// content-addressed into the attachment store; `uti` records the kept flavor
-/// (`public.png`, `public.tiff` or `public.jpeg`).
+/// (`public.png`, `public.tiff` or `public.jpeg`). When `recognizedText` is
+/// non-nil, the capture preflight already ran OCR and cleared sensitivity, so
+/// storage indexes it directly instead of rescanning the same pixels.
 public struct AcceptedImageClip: Equatable, Sendable {
   public let id: UUID
   public let data: Data
@@ -104,6 +106,7 @@ public struct AcceptedImageClip: Equatable, Sendable {
   public let height: Int
   public let capturedAt: Date
   public let source: ClipSource?
+  public let recognizedText: String?
 
   public init(
     id: UUID,
@@ -112,7 +115,8 @@ public struct AcceptedImageClip: Equatable, Sendable {
     width: Int,
     height: Int,
     capturedAt: Date,
-    source: ClipSource? = nil
+    source: ClipSource? = nil,
+    recognizedText: String? = nil
   ) {
     self.id = id
     self.data = data
@@ -121,6 +125,7 @@ public struct AcceptedImageClip: Equatable, Sendable {
     self.height = height
     self.capturedAt = capturedAt
     self.source = source
+    self.recognizedText = recognizedText
   }
 }
 
