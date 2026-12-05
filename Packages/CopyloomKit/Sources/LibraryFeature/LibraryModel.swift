@@ -198,7 +198,7 @@ public struct TransformPreview: Equatable, Sendable {
 @MainActor
 @Observable
 public final class LibraryModel {
-  public static let pageSize = 200
+  public static let pageSize = 60
 
   public private(set) var section: LibrarySection = .history
   public private(set) var density: LibraryDensity = .list
@@ -545,6 +545,10 @@ public final class LibraryModel {
 
   public func select(id: UUID?) {
     selectedID = id
+    deliveryError = nil
+  }
+
+  public func clearDeliveryError() {
     deliveryError = nil
   }
 

@@ -752,7 +752,8 @@
         libraryController.summon(target: nil, canPaste: false)
         guard
           await wait({
-            libraryController.measuredWindow?.isVisible == true && library.items.count == 200
+            libraryController.measuredWindow?.isVisible == true
+              && library.items.count == LibraryModel.pageSize
               && library.selectedID == library.items.first?.id && library.section == .history
           }), let window = libraryController.measuredWindow
         else { return fail("library open") }

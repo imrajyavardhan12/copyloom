@@ -55,6 +55,16 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
 
   var isVisible: Bool { window?.isVisible ?? false }
 
+  /// Builds the panel and SwiftUI host ahead of the first summon so `⌃⌘V`
+  /// doesn't pay cold view-hierarchy creation latency.
+  func prewarm() {
+    _ = ensureWindow()
+  }
+
+  func updatePasteAvailability(canPaste: Bool) {
+    model.pasteTargetName = canPaste ? target?.localizedName : nil
+  }
+
   @discardableResult
   func requestPostEventAccess() -> PasteCoordinator.AccessRequestOutcome {
     pasteCoordinator.requestPostEventAccess()
@@ -112,6 +122,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     let editInProgress =
       isEditing(in: window) && (editor?.string.isEmpty == false || editor?.hasMarkedText() == true)
     guard !wasVisible, window.attachedSheet == nil, !editInProgress else {
+      model.clearDeliveryError()
       show()
       return
     }
@@ -290,10 +301,10 @@ extension LibraryWindowController: ClipDelivering {
   /// a focus change is never reused.
   func deliver(_ clip: ClipSummary, mode: ClipDeliveryMode) async throws {
     pasteCoordinator.prepare(targetApplication: target)
-    // No target (forgotten, or none at summon): the hint said "Copy".
+    // No target (forgotten, or none at summon): both ↩ and ⌥↩ copy cleanly.
     do {
       try await pasteCoordinator.deliver(
-        clip, mode: target == nil && mode == .primary ? .copyOnly : mode)
+        clip, mode: target == nil ? .copyOnly : mode)
     } catch _ where window?.isVisible == false {
       // The coordinator hides the window only after writing the clipboard,
       // so only posting ⌘V failed: the clip was copied, so count the use and

@@ -320,12 +320,14 @@ struct LibraryView: View {
     } else {
       ScrollViewReader { proxy in
         List(model.items, id: \.id, selection: itemSelection) { clip in
-          LibraryRow(model: model, clip: clip, query: query)
-            .tag(clip.id)
-            .listRowSeparator(.hidden)
-            .contextMenu {
-              clipMenu(clip)
-            }
+          LibraryRow(
+            model: model, clip: clip, isSelected: model.selectedID == clip.id, query: query
+          )
+          .tag(clip.id)
+          .listRowSeparator(.hidden)
+          .contextMenu {
+            clipMenu(clip)
+          }
         }
         .listStyle(.inset)
         // Arrows in the search field move the selection; keep it in view.
@@ -578,6 +580,7 @@ private struct PasteQueuePopover: View {
 private struct LibraryRow: View {
   let model: LibraryModel
   let clip: ClipSummary
+  let isSelected: Bool
   let query: String
 
   var body: some View {
@@ -585,7 +588,7 @@ private struct LibraryRow: View {
       KindBadge(
         clip: clip,
         loadThumbnail: { await model.loadThumbnail(for: clip) },
-        isSelected: model.selectedID == clip.id
+        isSelected: isSelected
       )
       VStack(alignment: .leading, spacing: 3) {
         Text(highlightedSnippet(ClipSnippet.rowTitle(for: clip), matching: query))

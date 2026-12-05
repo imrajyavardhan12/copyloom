@@ -211,6 +211,10 @@ final class AppModel {
       refreshClipCount()
       if !isPreview {
         runRetentionCleanup()
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .milliseconds(400))
+          self?.libraryWindowController?.prewarm()
+        }
       }
       #if DEBUG
         if isPreview {
@@ -479,10 +483,15 @@ final class AppModel {
   private func summonLibrary(
     _ library: LibraryWindowController, target: NSRunningApplication?, toggles: Bool
   ) {
-    // A fresh read: the Library names a paste target only if it can paste.
-    Task {
-      library.summon(
-        target: target, canPaste: await readPostEventAccess() == .granted, toggles: toggles)
+    // Open immediately using the cached permission grant so `tccd` IPC never
+    // stalls the panel, then reconcile with a fresh read in the background.
+    library.summon(target: target, canPaste: postEventAccess == .granted, toggles: toggles)
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let access = await readPostEventAccess()
+      if library.isVisible {
+        library.updatePasteAvailability(canPaste: access == .granted)
+      }
     }
   }
 
