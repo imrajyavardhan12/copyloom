@@ -1,6 +1,6 @@
 import Foundation
 
-/// Compact, scannable row text and search-highlight terms for list views.
+/// Compact, scannable row text for list views.
 ///
 /// Scans only a bounded prefix of each clip so megabyte text rows stay O(1),
 /// trims leading whitespace/indentation, and formats links and file paths so

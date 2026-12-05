@@ -115,7 +115,7 @@ struct LibraryView: View {
         .pickerStyle(.segmented)
       }
     } detail: {
-      InspectorView(model: model, highlightTerms: highlightTerms)
+      InspectorView(model: model, highlightTerms: model.settledHighlightTerms)
     }
     // Search lives in the toolbar: on macOS 26 the toolbar's scroll-edge blur covers a custom
     // header at the top of the column and leaves the field a smudge.
@@ -284,17 +284,12 @@ struct LibraryView: View {
     )
   }
 
-  private var highlightTerms: [String] {
-    query.isEmpty ? [] : LibraryModel.highlightTerms(from: query)
-  }
-
   private var resultCountSubtitle: String {
     guard model.errorMessage == nil else { return "" }
     let count = model.items.count
     guard count > 0 else { return "" }
     let suffix = model.hasMoreItems ? "+" : ""
-    let isSearching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    if isSearching {
+    if model.isShowingSearchResults {
       return count == 1 && suffix.isEmpty ? "1 match" : "\(count)\(suffix) matches"
     }
     return count == 1 && suffix.isEmpty ? "1 clip" : "\(count)\(suffix) clips"
@@ -302,7 +297,7 @@ struct LibraryView: View {
 
   @ViewBuilder
   private var contentList: some View {
-    let terms = highlightTerms
+    let terms = model.settledHighlightTerms
     if let errorMessage = model.errorMessage {
       if errorMessage == "Invalid search query",
         !FilterSuggestions.suggestions(for: query).isEmpty
@@ -363,7 +358,6 @@ struct LibraryView: View {
             highlightTerms: terms,
             shortcutIndex: index < 9 && model.acceptsDelivery ? index + 1 : nil
           )
-          .tag(clip.id)
           .listRowSeparator(.hidden)
           .contextMenu {
             clipMenu(clip)
@@ -1093,24 +1087,24 @@ private struct InspectorView: View {
   }
 
   private func codeCard(for clip: ClipSummary) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
+    let previewText = String(clip.text.prefix(Self.textPreviewLimit))
+    return VStack(alignment: .leading, spacing: 6) {
       card {
         if loadedClipID == clip.id, let styled = highlightedCodeText {
           Text(
             highlightTerms.isEmpty
               ? styled
-              : applyingSearchHighlights(to: styled, terms: highlightTerms)
+              : applyingSearchHighlights(
+                to: styled, plainText: previewText, terms: highlightTerms)
           )
           .font(.system(.body, design: .monospaced))
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-          HighlightedText(
-            text: String(clip.text.prefix(Self.textPreviewLimit)), terms: highlightTerms
-          )
-          .font(.system(.body, design: .monospaced))
-          .textSelection(.enabled)
-          .frame(maxWidth: .infinity, alignment: .leading)
+          HighlightedText(text: previewText, terms: highlightTerms)
+            .font(.system(.body, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
       if Self.isTruncated(clip.text) {
@@ -1320,7 +1314,7 @@ private struct InspectorView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
               HStack(spacing: 6) {
-                Text(ClipSnippet.rowTitle(for: clip))
+                HighlightedText(text: ClipSnippet.rowTitle(for: clip), terms: highlightTerms)
                   .font(.system(size: 13.5, weight: .medium))
                 if let size {
                   Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
@@ -1328,7 +1322,7 @@ private struct InspectorView: View {
                     .foregroundStyle(.secondary)
                 }
               }
-              Text(clip.text)
+              HighlightedText(text: clip.text, terms: highlightTerms)
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)

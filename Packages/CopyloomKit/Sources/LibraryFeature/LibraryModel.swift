@@ -205,12 +205,6 @@ public struct PendingDelete: Equatable, Sendable {
 public final class LibraryModel {
   public static let pageSize = 60
 
-  /// Highlightable free-text terms extracted via `SearchQueryParser` so list
-  /// and inspector highlighting stay aligned with query parsing.
-  public nonisolated static func highlightTerms(from query: String) -> [String] {
-    SearchQueryParser().highlightTerms(from: query)
-  }
-
   public private(set) var section: LibrarySection = .history
   public private(set) var density: LibraryDensity = .list
   public private(set) var items: [ClipSummary] = []
@@ -232,6 +226,12 @@ public final class LibraryModel {
   public private(set) var selectedOCRStatus: OCRJobStatus?
   public private(set) var isOCRStatusUnavailable = false
   public private(set) var isLoading = false
+  /// True when the currently displayed `items` came from a non-empty search
+  /// query; updated atomically with `items` so subtitles never flash stale counts.
+  public private(set) var isShowingSearchResults = false
+  /// Highlightable free-text terms matching the currently displayed `items`,
+  /// updated atomically with `items` so the UI never re-parses on every keystroke.
+  public private(set) var settledHighlightTerms: [String] = []
   public private(set) var errorMessage: String?
   public private(set) var collections: [ClipCollection] = []
   public private(set) var smartQueries: [SavedQuery] = []
@@ -272,6 +272,8 @@ public final class LibraryModel {
   @ObservationIgnored private var pendingDeleteTask: Task<Void, Never>?
   @ObservationIgnored private var pendingDeleteGeneration = 0
   @ObservationIgnored private var fetchedOffset = 0
+  /// True only when `items` holds a settled, unfiltered `.history` listing.
+  @ObservationIgnored private var isShowingUnfilteredHistory = false
   // Same lazy-thumbnail shape as Quick Paste's model; the two converge when
   // a shared integration module lands (see ADR-0005).
   @ObservationIgnored private let thumbnails = NSCache<NSUUID, NSImage>()
@@ -540,7 +542,11 @@ public final class LibraryModel {
   }
 
   public func search(_ input: String) async {
+    requestGeneration &+= 1
+    let generation = requestGeneration
+    isLoading = true
     await commitPendingDelete()
+    guard generation == requestGeneration else { return }
     // Search always scopes to the static section library: typing while a
     // collection or Smart Collection is open returns to section scope
     // rather than silently intersecting two scopes.
@@ -557,12 +563,19 @@ public final class LibraryModel {
         context: SearchParseContext(now: now(), calendar: calendar)
       )
       await runQuery(
-        text: query.text, filters: section.baseFilters + query.filters)
+        text: query.text,
+        filters: section.baseFilters + query.filters,
+        isSearch: true,
+        highlightTerms: parser.highlightTerms(from: input)
+      )
     } catch {
       requestGeneration &+= 1
       items = []
       selectedID = nil
       hasMoreItems = false
+      isShowingUnfilteredHistory = false
+      isShowingSearchResults = false
+      settledHighlightTerms = []
       activePageLoader = nil
       fetchedOffset = 0
       finishLoading()
@@ -602,10 +615,7 @@ public final class LibraryModel {
   @discardableResult
   public func summon() -> Task<Void, Never> {
     let canReuseVisibleHistory =
-      section == .history
-      && activeCollectionID == nil
-      && activeSmartQueryID == nil
-      && requestedQuery == ""
+      isShowingUnfilteredHistory
       && queryDebounce == nil
       && !isLoading
       && !items.isEmpty
@@ -620,13 +630,21 @@ public final class LibraryModel {
       items = []
       selectedID = nil
       hasMoreItems = false
+      isShowingUnfilteredHistory = false
+      isShowingSearchResults = false
+      settledHighlightTerms = []
     }
     isLoading = true
     deliveryError = nil
     errorMessage = nil
     cancelPendingQuery()
+    // Clear any lingering Undo bar synchronously so rapid dismiss + re-summon
+    // never flashes it, while still committing the repository delete first.
+    let pendingID = consumePendingDeleteForShutdown()
     return Task {
-      await commitPendingDelete()
+      if let pendingID {
+        try? await repository.delete(id: pendingID, at: now())
+      }
       await refresh(selectFirst: true)
     }
   }
@@ -677,11 +695,12 @@ public final class LibraryModel {
   /// pending or deferred. As the clipboard surface the field is cleared too,
   /// so what it shows is what Return uses.
   private func cancelPendingQuery() {
+    let hadPendingOrTypedQuery = requestedQuery != "" || queryDebounce != nil || queryDeferred
     queryDebounce?.cancel()
     queryDebounce = nil
     queryDeferred = false
     requestedQuery = ""
-    if acceptsDelivery { searchClearRevision &+= 1 }
+    if acceptsDelivery, hadPendingOrTypedQuery { searchClearRevision &+= 1 }
   }
 
   /// Once no Return, ⌘1–9 or ⇧↩ is waiting, apply text typed meanwhile.
@@ -1208,7 +1227,9 @@ public final class LibraryModel {
       try await repository.collectionClips(collectionID: id, limit: Self.pageSize, offset: offset)
     }
     activePageLoader = loader
-    await replaceItems { try await loader(0) }
+    await replaceItems(isUnfilteredHistory: false, isSearch: false, highlightTerms: []) {
+      try await loader(0)
+    }
   }
 
   private func runSmartListing(id: UUID) async {
@@ -1222,6 +1243,9 @@ public final class LibraryModel {
       items = []
       selectedID = nil
       hasMoreItems = false
+      isShowingUnfilteredHistory = false
+      isShowingSearchResults = false
+      settledHighlightTerms = []
       activePageLoader = nil
       fetchedOffset = 0
       finishLoading()
@@ -1239,6 +1263,9 @@ public final class LibraryModel {
       items = []
       selectedID = nil
       hasMoreItems = false
+      isShowingUnfilteredHistory = false
+      isShowingSearchResults = false
+      settledHighlightTerms = []
       activePageLoader = nil
       fetchedOffset = 0
       finishLoading()
@@ -1249,18 +1276,32 @@ public final class LibraryModel {
   private func runQuery(
     text: [SearchTextClause],
     filters: [SearchFilter],
-    selectFirst: Bool = false
+    selectFirst: Bool = false,
+    isSearch: Bool = false,
+    highlightTerms: [String] = []
   ) async {
     let query = SearchQuery(text: text, filters: filters)
     let loader: @MainActor (Int) async throws -> [ClipSummary] = { [repository] offset in
       try await repository.search(query, limit: Self.pageSize, offset: offset)
     }
     activePageLoader = loader
-    await replaceItems(selectFirst: selectFirst) { try await loader(0) }
+    let unfilteredHistory =
+      !isSearch && section == .history && activeCollectionID == nil && activeSmartQueryID == nil
+    await replaceItems(
+      selectFirst: selectFirst,
+      isUnfilteredHistory: unfilteredHistory,
+      isSearch: isSearch,
+      highlightTerms: highlightTerms
+    ) {
+      try await loader(0)
+    }
   }
 
   private func replaceItems(
     selectFirst: Bool = false,
+    isUnfilteredHistory: Bool,
+    isSearch: Bool,
+    highlightTerms: [String],
     _ operation: () async throws -> [ClipSummary]
   ) async {
     requestGeneration &+= 1
@@ -1275,6 +1316,9 @@ public final class LibraryModel {
       items = newItems
       fetchedOffset = rawItems.count
       hasMoreItems = rawItems.count == Self.pageSize
+      isShowingUnfilteredHistory = isUnfilteredHistory && !newItems.isEmpty
+      isShowingSearchResults = isSearch
+      settledHighlightTerms = highlightTerms
       if selectFirst {
         self.selectedID = acceptsDelivery ? newItems.first?.id : nil
       } else {
@@ -1289,6 +1333,9 @@ public final class LibraryModel {
       items = []
       selectedID = nil
       hasMoreItems = false
+      isShowingUnfilteredHistory = false
+      isShowingSearchResults = false
+      settledHighlightTerms = []
       activePageLoader = nil
       fetchedOffset = 0
       errorMessage = "Unable to load local history"

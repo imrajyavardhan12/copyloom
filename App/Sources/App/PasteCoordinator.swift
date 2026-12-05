@@ -97,7 +97,7 @@ final class PasteCoordinator: ClipDelivering {
     // key-window status; give AppKit a short focus-settling window after
     // hiding (shorter when the app never lost frontmost status), then verify
     // the frontmost PID did not change (T5).
-    try? await Task.sleep(for: .milliseconds(wasAlreadyFrontmost ? 50 : 120))
+    try? await Task.sleep(for: .milliseconds(wasAlreadyFrontmost ? 70 : 120))
     guard
       NSWorkspace.shared.frontmostApplication?.processIdentifier
         == targetApplication.processIdentifier

@@ -210,33 +210,42 @@ struct CheckerboardBackdrop: View {
 
 /// Applies case- and diacritic-insensitive match highlights onto an existing
 /// `AttributedString` without replacing foreground colors (so syntax tinting
-/// stays intact). Caps highlighted spans to keep long inspector previews fast.
+/// stays intact). Searches on `plainText` directly to avoid quadratic substring
+/// copies and splits the highlight budget across terms so common words cannot
+/// starve later terms.
 nonisolated func applyingSearchHighlights(
   to attributed: AttributedString,
+  plainText: String,
   terms: [String],
   emphasize: Bool = false,
   maxHighlights: Int = 200
 ) -> AttributedString {
   guard !terms.isEmpty else { return attributed }
   var result = attributed
-  var count = 0
+  let perTermLimit = max(1, maxHighlights / terms.count)
   for term in terms {
     guard !term.isEmpty else { continue }
-    var searchStart = result.startIndex
-    while count < maxHighlights,
-      searchStart < result.endIndex,
-      let range = result[searchStart..<result.endIndex].range(
-        of: term, options: [.caseInsensitive, .diacriticInsensitive])
+    var searchStart = plainText.startIndex
+    var matchedForTerm = 0
+    while matchedForTerm < perTermLimit,
+      searchStart < plainText.endIndex,
+      let range = plainText.range(
+        of: term, options: [.caseInsensitive, .diacriticInsensitive],
+        range: searchStart..<plainText.endIndex)
     {
       guard !range.isEmpty else { break }
-      if emphasize {
-        result[range].inlinePresentationIntent = .stronglyEmphasized
+      if let lower = AttributedString.Index(range.lowerBound, within: result),
+        let upper = AttributedString.Index(range.upperBound, within: result),
+        lower < upper
+      {
+        if emphasize {
+          result[lower..<upper].inlinePresentationIntent = .stronglyEmphasized
+        }
+        result[lower..<upper].backgroundColor = Color.accentColor.opacity(emphasize ? 0.16 : 0.22)
+        matchedForTerm += 1
       }
-      result[range].backgroundColor = Color.accentColor.opacity(emphasize ? 0.16 : 0.22)
       searchStart = range.upperBound
-      count += 1
     }
-    if count >= maxHighlights { break }
   }
   return result
 }
@@ -253,7 +262,9 @@ struct HighlightedText: View {
     if terms.isEmpty {
       Text(text)
     } else {
-      Text(applyingSearchHighlights(to: AttributedString(text), terms: terms, emphasize: emphasize))
+      Text(
+        applyingSearchHighlights(
+          to: AttributedString(text), plainText: text, terms: terms, emphasize: emphasize))
     }
   }
 }

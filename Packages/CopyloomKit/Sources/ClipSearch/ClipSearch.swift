@@ -25,16 +25,23 @@ public struct SearchQueryParser: Sendable {
 
   public init() {}
 
-  /// Extracts free-text terms and quoted phrases for UI match highlighting
-  /// using the exact same tokenizer as `parse`, while tolerating in-progress
-  /// typing (such as an unclosed quote or trailing filter prefix).
+  /// Extracts deduplicated free-text terms and quoted phrases for UI match
+  /// highlighting using the exact same tokenizer as `parse`, while tolerating
+  /// in-progress typing (such as an unclosed quote or trailing filter prefix).
   public func highlightTerms(from input: String) -> [String] {
     guard let tokens = try? tokenize(input, allowUnterminatedQuote: true) else { return [] }
-    return tokens.compactMap { token in
-      if token.isPhrase { return token.value }
-      if Self.splitFilter(token.value) != nil { return nil }
-      return token.value
+    var terms: [String] = []
+    var seen: Set<String> = []
+    for token in tokens {
+      if !token.isPhrase, Self.splitFilter(token.value) != nil { continue }
+      let candidate = token.value
+      guard !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+      let key = candidate.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+      if seen.insert(key).inserted {
+        terms.append(candidate)
+      }
     }
+    return terms
   }
 
   public func parse(_ input: String, context: SearchParseContext) throws -> SearchQuery {

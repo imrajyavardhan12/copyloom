@@ -25,6 +25,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   private var target: NSRunningApplication?
   private var workspaceObserver: (any NSObjectProtocol)?
   private var resignObserver: (any NSObjectProtocol)?
+  /// Last user-chosen panel size so clamping onto a smaller display does not
+  /// permanently shrink the panel when returning to a larger monitor.
+  private var preferredFrameSize: NSSize?
+  private var isRepositioningForScreen = false
 
   init(
     model: LibraryModel, pasteQueue: PasteQueueModel? = nil,
@@ -129,6 +133,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       isEditing(in: window) && (editor?.string.isEmpty == false || editor?.hasMarkedText() == true)
     guard !wasVisible, window.attachedSheet == nil, !editInProgress else {
       model.clearDeliveryError()
+      if window.attachedSheet == nil { positionOnActiveScreen(window) }
       show()
       return
     }
@@ -163,8 +168,8 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   }
 
   func hide() {
-    model.setInspectorPresented(false)
     window?.orderOut(nil)
+    model.setInspectorPresented(false)
   }
 
   func shutdown() {
@@ -187,34 +192,44 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     updateInspectorPresentation()
   }
 
+  func windowDidResize(_ notification: Notification) {
+    guard !isRepositioningForScreen, let size = window?.frame.size else { return }
+    preferredFrameSize = size
+  }
+
   private func updateInspectorPresentation() {
     model.setInspectorPresented(
       window?.isVisible == true && window?.occlusionState.contains(.visible) == true)
   }
 
-  /// Moves the panel onto the display under the pointer when its saved
+  /// Moves the panel onto the display under the pointer when its current
   /// position lies on another screen (or an unplugged display), preserving
   /// the user's preferred window size and same-screen position.
   private func positionOnActiveScreen(_ window: NSWindow) {
     let mouse = NSEvent.mouseLocation
-    guard
-      let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
-        ?? NSScreen.main ?? NSScreen.screens.first
-    else {
-      return
-    }
+    let screen =
+      NSScreen.screens.first(where: { $0.frame.contains(mouse) })
+      ?? NSScreen.screens.first(where: {
+        mouse.x >= $0.frame.minX && mouse.x <= $0.frame.maxX
+          && mouse.y >= $0.frame.minY && mouse.y <= $0.frame.maxY
+      })
+      ?? NSScreen.main ?? NSScreen.screens.first
+    guard let screen else { return }
     let visible = screen.visibleFrame
     let frame = window.frame
     let center = CGPoint(x: frame.midX, y: frame.midY)
     guard !visible.contains(center) else { return }
-    let width = min(frame.width, visible.width)
-    let height = min(frame.height, visible.height)
+    let preferred = preferredFrameSize ?? frame.size
+    let width = max(min(preferred.width, visible.width), window.minSize.width)
+    let height = max(min(preferred.height, visible.height), window.minSize.height)
     let origin = CGPoint(
-      x: min(max(visible.midX - width / 2, visible.minX), visible.maxX - width),
-      y: min(max(visible.midY - height / 2, visible.minY), visible.maxY - height)
+      x: visible.minX + max(0, (visible.width - width) / 2),
+      y: visible.minY + max(0, (visible.height - height) / 2)
     )
+    isRepositioningForScreen = true
     window.setFrame(
       NSRect(origin: origin, size: NSSize(width: width, height: height)), display: false)
+    isRepositioningForScreen = false
   }
 
   private func ensureWindow() -> NSWindow {
@@ -234,6 +249,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     panel.minSize = NSSize(width: 880, height: 520)
     panel.center()
     panel.setFrameAutosaveName("CopyloomLibrary")
+    preferredFrameSize = panel.frame.size
     panel.isReleasedWhenClosed = false
     self.window = panel
     return panel
@@ -310,6 +326,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       Task { await model.activateSelected(mode: mode) }
       return true
     case kVK_ANSI_K where modifiers == .command:
+      guard !model.isLoading else { return true }
       if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
         NotificationCenter.default.post(name: .openTransformPalette, object: nil)
       }
@@ -328,17 +345,20 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       NotificationCenter.default.post(name: .applySearchQuery, object: completed)
       return true
     case kVK_ANSI_F where modifiers == [.command, .shift]:
+      guard !model.isLoading else { return true }
       if let id = model.selectedID { Task { await model.toggleFavorite(id: id) } }
       return true
     case kVK_ANSI_F where modifiers == .command:
       focusSearch(in: window)
       return true
     case kVK_ANSI_P where modifiers == .command:
+      guard !model.isLoading else { return true }
       if let id = model.selectedID { Task { await model.togglePin(id: id) } }
       return true
     case kVK_Delete
     where (modifiers == .command && (search == nil || search?.string.isEmpty == true))
       || (modifiers == .option && search == nil):
+      guard !model.isLoading else { return true }
       if let id = model.selectedID { Task { await model.scheduleDelete(id: id) } }
       return true
     case kVK_ANSI_Z

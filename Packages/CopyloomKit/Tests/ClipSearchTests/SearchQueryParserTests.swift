@@ -131,7 +131,16 @@ struct SearchQueryParserTests {
           #"app:"Visual Studio Code" tag:"my tag" type:code "swift \"6\"" postgres https://example.com"#
       ) == [#"swift "6""#, "postgres", "https://example.com"]
     )
-    // Tolerates in-progress typing (unclosed quote and bare filter prefix).
+    // Tolerates in-progress typing (unclosed quote, trailing backslash, bare filter prefix).
     #expect(parser.highlightTerms(from: #"type: "unclosed phrase"#) == ["unclosed phrase"])
+    #expect(parser.highlightTerms(from: #""foo\"#) == [#"foo\"#])
+    // Drops empty and whitespace-only quoted phrases, skips uppercase/escaped filters,
+    // keeps URLs with filter-like schemes, and deduplicates case/diacritic duplicates.
+    #expect(parser.highlightTerms(from: #""" " " "   ""#).isEmpty)
+    #expect(
+      parser.highlightTerms(
+        from: #"APP:Safari app:"Foo \"Bar\"" app://example.com café CAFE baz"#
+      ) == ["app://example.com", "café", "baz"]
+    )
   }
 }

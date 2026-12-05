@@ -699,6 +699,49 @@ struct LibraryModelTests {
     await load.value
   }
 
+  @Test("Return and ⌘1 during a warm summon wait and deliver the fresh top clip")
+  func warmSummonDeliveryWaitsForFreshTopClip() async {
+    let old = summary(kind: .text, text: "old")
+    let newest = summary(kind: .text, text: "newest")
+    let surface = makeSurface([old])
+    await surface.model.summon().value
+
+    let gate = Gate()
+    await surface.repository.replaceResults([newest, old])
+    await surface.repository.suspendSearch(call: 2, gate: gate)
+
+    let load = surface.model.summon()
+    #expect(surface.model.items.map(\.id) == [old.id])
+    #expect(surface.model.selectedID == old.id)
+
+    let deliver = Task { await surface.model.activate(index: 0) }
+    await Task.yield()
+    await gate.open()
+    await load.value
+    await deliver.value
+
+    #expect(surface.delivery.delivered.map(\.id) == [newest.id])
+  }
+
+  @Test("summoning after a direct search drops stale search results and resets settled terms")
+  func summonDropsDirectSearchList() async {
+    let alpha = summary(kind: .text, text: "alpha")
+    let beta = summary(kind: .text, text: "beta")
+    let surface = makeSurface([alpha, beta])
+    await surface.model.summon().value
+    await surface.model.search("beta")
+
+    #expect(surface.model.isShowingSearchResults)
+    #expect(surface.model.settledHighlightTerms == ["beta"])
+
+    let load = surface.model.summon()
+    #expect(surface.model.items.isEmpty)
+    #expect(!surface.model.isShowingSearchResults)
+    #expect(surface.model.settledHighlightTerms.isEmpty)
+    await load.value
+    #expect(surface.model.items.map(\.id) == [alpha.id, beta.id])
+  }
+
   @Test("deleting the selected clip selects its neighbour, so Return still has a clip")
   func deleteKeepsASelection() async {
     let first = summary(kind: .text, text: "one")
