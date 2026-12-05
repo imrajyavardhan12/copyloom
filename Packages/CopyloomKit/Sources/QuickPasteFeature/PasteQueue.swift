@@ -174,7 +174,7 @@ public final class PasteQueueModel {
     defer { isPasting = false }
 
     var skipped = 0
-    let startGeneration = generation
+    var startGeneration = generation
     while let id = queue.next {
       let clip: ClipSummary?
       do {
@@ -182,7 +182,11 @@ public final class PasteQueueModel {
       } catch {
         return .failed(remaining: queue.count, skipped: skipped)
       }
-      guard generation == startGeneration else { return .empty }
+      if generation != startGeneration {
+        if queue.isEmpty { return .empty }
+        startGeneration = generation
+        continue
+      }
       guard let clip else {
         queue.advance()
         skipped += 1
@@ -194,11 +198,15 @@ public final class PasteQueueModel {
       } catch {
         return .failed(remaining: queue.count, skipped: skipped)
       }
-      // Cleared while delivering: the clip was still delivered, but the
-      // queue now holds other items, so it is not advanced.
-      let wasCleared = generation != startGeneration
+      // Cleared or head removed while delivering: the clip was still delivered,
+      // so do not advance past a newer head item.
+      let wasMutated = generation != startGeneration
       if result == .unavailable {
-        guard !wasCleared else { return .empty }
+        if wasMutated {
+          if queue.isEmpty { return .empty }
+          startGeneration = generation
+          continue
+        }
         queue.advance()
         skipped += 1
         continue
@@ -208,7 +216,7 @@ public final class PasteQueueModel {
       }
       // A copy counts as delivered: without Accessibility the user's own ⌘V
       // pastes it, so the next press must offer the next item.
-      if !wasCleared { queue.advance() }
+      if !wasMutated { queue.advance() }
       try? await repository.recordUse(id: clip.id, at: now())
       return .delivered(result, kind: clip.kind, remaining: queue.count, skipped: skipped)
     }

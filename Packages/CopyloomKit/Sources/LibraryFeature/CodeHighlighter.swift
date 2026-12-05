@@ -101,7 +101,8 @@ public struct LightweightCodeHighlighter: CodeHighlighter, Sendable {
     // Swift signals
     if probe.contains("func ") && (probe.contains("{") || probe.contains("->")) { add(.swift, 3) }
     if probe.contains("guard ") && probe.contains("else") { add(.swift, 2) }
-    if probe.contains("struct ") || probe.contains("protocol ") || probe.contains("extension ") {
+    if probe.contains("struct ") && probe.contains("{") { add(.swift, 2) }
+    if (probe.contains("protocol ") || probe.contains("extension ")) && probe.contains("{") {
       add(.swift, 2)
     }
     if probe.contains("@MainActor") || probe.contains("@Observable")
@@ -114,18 +115,24 @@ public struct LightweightCodeHighlighter: CodeHighlighter, Sendable {
 
     // Python signals
     if probe.contains("def ") && probe.contains(":") { add(.python, 3) }
-    if probe.contains("elif ") || probe.contains("self.") || probe.contains("None") {
-      add(.python, 2)
-    }
+    if probe.contains("elif ") { add(.python, 2) }
     if probe.contains("from ") && probe.contains(" import ") { add(.python, 2) }
     if probe.contains("lambda ") || probe.contains("__init__") { add(.python, 2) }
+    if probe.contains("self.") { add(.python, 1) }
+    if probe.contains("is None") || probe.contains("is not None") { add(.python, 2) }
 
     // JavaScript / TypeScript signals
-    if probe.contains("const ") || probe.contains("function ") { add(.javascript, 2) }
-    if probe.contains("=>") { add(.javascript, 2) }
-    if probe.contains("interface ") || probe.contains("export ") || probe.contains("console.log") {
+    if probe.contains("const ") && (probe.contains("=") || probe.contains(":")) {
       add(.javascript, 2)
     }
+    if probe.contains("function ") && probe.contains("(") { add(.javascript, 2) }
+    if probe.contains("=>") { add(.javascript, 2) }
+    if probe.contains("export default") || probe.contains("export const")
+      || probe.contains("export function") || probe.contains("console.log")
+    {
+      add(.javascript, 2)
+    }
+    if probe.contains("interface ") && probe.contains("{") { add(.javascript, 2) }
     if probe.contains("===") || probe.contains("!==") { add(.javascript, 1) }
 
     // SQL signals (word-level, case-insensitive)
@@ -146,10 +153,18 @@ public struct LightweightCodeHighlighter: CodeHighlighter, Sendable {
       add(.shell, shellHits + 1)
     }
 
-    guard let best = scores.max(by: { $0.value < $1.value }), best.value >= 2 else {
-      return nil
+    // Deterministic tie-breaking in a fixed language order.
+    let priority: [CodeLanguage] = [.swift, .python, .javascript, .sql, .shell, .json]
+    var bestLanguage: CodeLanguage?
+    var bestScore = 1
+    for candidate in priority {
+      let score = scores[candidate, default: 0]
+      if score > bestScore {
+        bestScore = score
+        bestLanguage = candidate
+      }
     }
-    return best.key
+    return bestLanguage
   }
 
   // MARK: - Single-pass O(n) scanner
@@ -242,7 +257,7 @@ public struct LightweightCodeHighlighter: CodeHighlighter, Sendable {
   private static func advanceToLineEnd(_ slice: Substring, from start: String.Index) -> String.Index
   {
     var index = start
-    while index < slice.endIndex, slice[index] != "\n" {
+    while index < slice.endIndex, !slice[index].isNewline {
       index = slice.index(after: index)
     }
     return index
@@ -274,7 +289,7 @@ public struct LightweightCodeHighlighter: CodeHighlighter, Sendable {
         continue
       }
       if ch == quote { return next }
-      if ch == "\n", quote != "`" { return index }
+      if ch.isNewline, quote != "`" { return index }
       index = next
     }
     return slice.endIndex

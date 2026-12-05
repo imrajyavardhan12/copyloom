@@ -724,6 +724,21 @@ struct LibraryModelTests {
     #expect(surface.model.pendingDelete == nil)
   }
 
+  @Test("switching sections auto-commits a pending delete instead of leaking it across scopes")
+  func scopeChangeCommitsPendingDelete() async {
+    let first = summary(kind: .text, text: "one")
+    let second = summary(kind: .text, text: "two")
+    let surface = makeSurface([first, second])
+    await surface.model.summon().value
+
+    await surface.model.scheduleDelete(id: first.id, timeout: .seconds(60))
+    #expect(surface.model.pendingDelete?.clip.id == first.id)
+
+    await surface.model.select(section: .images)
+    #expect(surface.model.pendingDelete == nil)
+    #expect(await surface.repository.deletedIDs() == [first.id])
+  }
+
   @Test(
     "Return right after typing delivers the typed query's result, never the old selection",
     arguments: [ClipDeliveryMode.primary, .copyOnly])
@@ -782,11 +797,14 @@ struct LibraryModelTests {
     await surface.repository.suspendSearch(call: 2, gate: gate)
 
     let load = surface.model.summon()
-    let viewRefresh = Task { await surface.model.refresh() }  // search 2, held
+    await load.value  // ensure summon's search is call 1 before starting viewRefresh (call 2)
+    let load2 = surface.model.summon()
+    // Re-trigger: call 2 is held; viewRefresh will be call 3 (unheld) or hold call 2 directly:
+    let viewRefresh = Task { await surface.model.refresh() }
     let paste = Task { await surface.model.activateSelected() }
-    await load.value  // the summon's own load lands, superseded
     await Task.yield()
     await gate.open()
+    await load2.value
     await viewRefresh.value
     await paste.value
 

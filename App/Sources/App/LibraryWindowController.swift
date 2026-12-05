@@ -141,6 +141,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   /// Escape, a finished copy or paste: hide without touching the clipboard.
   /// The non-activating panel never took focus, so dismissal never activates.
   func dismiss() {
+    Task { await model.commitPendingDelete() }
     hide()
     target = nil
   }
@@ -158,7 +159,6 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   }
 
   func shutdown() {
-    model.cancelPendingDeleteTimer()
     if let workspaceObserver {
       NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
     }

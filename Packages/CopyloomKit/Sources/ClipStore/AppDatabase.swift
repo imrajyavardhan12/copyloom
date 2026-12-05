@@ -112,6 +112,34 @@ public final class AppDatabase: Sendable {
     try pool.close()
   }
 
+  /// Synchronous soft-delete used during app termination to flush a pending
+  /// Undo-window deletion before closing SQLite.
+  public func deleteClipSynchronously(id: UUID, at date: Date = .now) throws {
+    try pool.write { database in
+      guard
+        let rowID = try Int64.fetchOne(
+          database,
+          sql: "SELECT id FROM clips WHERE uuid = ? AND deleted_at IS NULL",
+          arguments: [id.uuidString.lowercased()]
+        )
+      else {
+        return
+      }
+      try database.execute(
+        sql: "UPDATE clips SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+        arguments: [date.millisecondsSince1970, rowID]
+      )
+      try database.execute(
+        sql: "DELETE FROM search_documents WHERE clip_id = ?",
+        arguments: [rowID]
+      )
+      try database.execute(
+        sql: "DELETE FROM image_ocr_jobs WHERE clip_id = ?",
+        arguments: [rowID]
+      )
+    }
+  }
+
   /// Removes attachment files no attachment row names: those of purged
   /// clips, and any a crash or rolled-back write left. The only place files
   /// are deleted. Returns how many unreferenced files it found.

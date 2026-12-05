@@ -264,6 +264,8 @@ public final class LibraryModel {
   @ObservationIgnored private var importTask: Task<LibraryImportSummary, Error>?
   @ObservationIgnored private var pendingImport: URL?
   @ObservationIgnored private var pendingDeleteTask: Task<Void, Never>?
+  @ObservationIgnored private var pendingDeleteGeneration = 0
+  @ObservationIgnored private var fetchedOffset = 0
   // Same lazy-thumbnail shape as Quick Paste's model; the two converge when
   // a shared integration module lands (see ADR-0005).
   @ObservationIgnored private let thumbnails = NSCache<NSUUID, NSImage>()
@@ -338,6 +340,7 @@ public final class LibraryModel {
   }
 
   public func select(section: LibrarySection) async {
+    await commitPendingDelete()
     cancelPendingQuery()
     self.section = section
     activeCollectionID = nil
@@ -367,6 +370,7 @@ public final class LibraryModel {
   }
 
   public func selectCollection(id: UUID) async {
+    await commitPendingDelete()
     cancelPendingQuery()
     activeCollectionID = id
     activeSmartQueryID = nil
@@ -375,6 +379,7 @@ public final class LibraryModel {
   }
 
   public func selectSmart(id: UUID) async {
+    await commitPendingDelete()
     cancelPendingQuery()
     activeSmartQueryID = id
     activeCollectionID = nil
@@ -525,6 +530,7 @@ public final class LibraryModel {
   }
 
   public func search(_ input: String) async {
+    await commitPendingDelete()
     // Search always scopes to the static section library: typing while a
     // collection or Smart Collection is open returns to section scope
     // rather than silently intersecting two scopes.
@@ -546,6 +552,9 @@ public final class LibraryModel {
       requestGeneration &+= 1
       items = []
       selectedID = nil
+      hasMoreItems = false
+      activePageLoader = nil
+      fetchedOffset = 0
       finishLoading()
       errorMessage = "Invalid search query"
     }
@@ -593,7 +602,10 @@ public final class LibraryModel {
     deliveryError = nil
     errorMessage = nil
     cancelPendingQuery()
-    return Task { await refresh() }
+    return Task {
+      await commitPendingDelete()
+      await refresh()
+    }
   }
 
   /// The search text as typed. Debounced (40 ms as the clipboard surface,
@@ -774,7 +786,7 @@ public final class LibraryModel {
   /// delete for `timeout` so the user can press ⌘Z / Undo without losing
   /// tags, collections, FTS, or OCR state.
   public func scheduleDelete(id: UUID, timeout: Duration = .seconds(5)) async {
-    if pendingDelete != nil {
+    while pendingDelete != nil {
       await commitPendingDelete()
     }
     guard let index = items.firstIndex(where: { $0.id == id }) else {
@@ -783,17 +795,21 @@ public final class LibraryModel {
     }
     let clip = items[index]
     removeItemFromList(id: id)
+    pendingDeleteTask?.cancel()
+    pendingDeleteGeneration &+= 1
+    let generation = pendingDeleteGeneration
     pendingDelete = PendingDelete(clip: clip, index: index)
     pendingDeleteTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: timeout)
-      guard !Task.isCancelled else { return }
-      await self?.commitPendingDelete()
+      guard !Task.isCancelled, let self, self.pendingDeleteGeneration == generation else { return }
+      await self.commitPendingDelete()
     }
   }
 
   public func undoPendingDelete() {
     pendingDeleteTask?.cancel()
     pendingDeleteTask = nil
+    pendingDeleteGeneration &+= 1
     guard let pending = pendingDelete else { return }
     pendingDelete = nil
     if !items.contains(where: { $0.id == pending.clip.id }) {
@@ -805,19 +821,30 @@ public final class LibraryModel {
   public func commitPendingDelete() async {
     pendingDeleteTask?.cancel()
     pendingDeleteTask = nil
+    pendingDeleteGeneration &+= 1
     guard let pending = pendingDelete else { return }
     pendingDelete = nil
     do {
       try await repository.delete(id: pending.clip.id, at: now())
       errorMessage = nil
     } catch {
+      // Restore the clip into the list if the repository refused the delete.
+      if !items.contains(where: { $0.id == pending.clip.id }) {
+        items.insert(pending.clip, at: min(pending.index, items.count))
+      }
       errorMessage = "Unable to delete the clip"
     }
   }
 
-  public func cancelPendingDeleteTimer() {
+  /// Cancels the Undo timer and returns the pending clip ID so shutdown can
+  /// commit it synchronously before closing SQLite.
+  public func consumePendingDeleteForShutdown() -> UUID? {
     pendingDeleteTask?.cancel()
     pendingDeleteTask = nil
+    pendingDeleteGeneration &+= 1
+    let id = pendingDelete?.clip.id
+    pendingDelete = nil
+    return id
   }
 
   private func removeItemFromList(id: UUID) {
@@ -902,6 +929,7 @@ public final class LibraryModel {
   /// gate: nothing can be written out unless the privacy gates were wired.
   public func exportLibrary(to destination: URL) async {
     guard exportState != .running else { return }
+    await commitPendingDelete()
     guard let exporter = libraryExporter else {
       exportState = .failed("Export is unavailable")
       return
@@ -1135,12 +1163,13 @@ public final class LibraryModel {
   public func loadMore() async {
     guard hasMoreItems, !isLoading, !isLoadingMore, let loader = activePageLoader else { return }
     let generation = requestGeneration
-    let offset = items.count
+    let offset = fetchedOffset
     isLoadingMore = true
     defer { isLoadingMore = false }
     do {
       let page = try await loader(offset)
       guard generation == requestGeneration else { return }
+      fetchedOffset += page.count
       let seen = Set(items.map(\.id))
       let excludedID = pendingDelete?.clip.id
       items.append(contentsOf: page.filter { !seen.contains($0.id) && $0.id != excludedID })
@@ -1169,6 +1198,9 @@ public final class LibraryModel {
       requestGeneration &+= 1
       items = []
       selectedID = nil
+      hasMoreItems = false
+      activePageLoader = nil
+      fetchedOffset = 0
       finishLoading()
       errorMessage = "This saved query needs an update"
       return
@@ -1183,6 +1215,9 @@ public final class LibraryModel {
       requestGeneration &+= 1
       items = []
       selectedID = nil
+      hasMoreItems = false
+      activePageLoader = nil
+      fetchedOffset = 0
       finishLoading()
       errorMessage = "This saved query no longer parses"
     }
@@ -1211,6 +1246,7 @@ public final class LibraryModel {
       let excludedID = pendingDelete?.clip.id
       let newItems = excludedID.map { id in rawItems.filter { $0.id != id } } ?? rawItems
       items = newItems
+      fetchedOffset = rawItems.count
       hasMoreItems = rawItems.count == Self.pageSize
       if let selectedID, !newItems.contains(where: { $0.id == selectedID }) {
         self.selectedID = nil
@@ -1221,6 +1257,9 @@ public final class LibraryModel {
       guard generation == requestGeneration else { return }
       items = []
       selectedID = nil
+      hasMoreItems = false
+      activePageLoader = nil
+      fetchedOffset = 0
       errorMessage = "Unable to load local history"
     }
     guard generation == requestGeneration else { return }

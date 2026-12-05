@@ -52,8 +52,20 @@ struct CodeHighlighterTests {
 
   @Test("returns no highlighting when language is unknown")
   func unknownTextProducesNoSpans() {
-    let prose = "Meeting notes from Thursday: follow up on the design review before launch."
+    let prose =
+      "Meeting notes: None of the protocol interface options changed; function as expected."
     #expect(highlighter.highlight(prose, maxCharacters: 20_000) == .none)
+  }
+
+  @Test("terminates line comments cleanly at CRLF line endings")
+  func handlesCRLFComments() {
+    let crlf = "#!/usr/bin/env bash\r\necho \"hello\"\r\n"
+    let result = highlighter.highlight(crlf, maxCharacters: 20_000)
+    #expect(result.language == .shell)
+    let kinds = result.spans.map(\.kind)
+    #expect(kinds.contains(.comment))
+    #expect(kinds.contains(.keyword))
+    #expect(kinds.contains(.string))
   }
 
   @Test("caps scanning to maxCharacters in linear time on a 5 MiB hostile input")

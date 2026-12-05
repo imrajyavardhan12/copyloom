@@ -647,6 +647,9 @@ final class AppModel {
     pasteNextHotKey = nil
     collectModeHotKey = nil
     pasteQueue?.clear()
+    if let pendingID = libraryModel?.consumePendingDeleteForShutdown() {
+      try? database?.deleteClipSynchronously(id: pendingID)
+    }
     try? database?.close()
     database = nil
   }
