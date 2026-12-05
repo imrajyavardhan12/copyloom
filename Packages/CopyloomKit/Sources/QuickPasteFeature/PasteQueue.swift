@@ -88,6 +88,13 @@ public enum PasteNextOutcome: Equatable, Sendable {
 public final class PasteQueueModel {
   public private(set) var queue = PasteQueue()
   public private(set) var isPasting = false
+  /// Collect Mode (ADR 0007 slice 2): every accepted copy appends to the queue
+  /// until stopped, cleared, paused, or the user begins pasting with ⌃⌥V.
+  public private(set) var isCollecting = false
+  public private(set) var collectedCount = 0
+  /// Copies rejected by capture/privacy gates while Collect Mode was active,
+  /// surfaced so the UI explains why the queue count differs from total copies.
+  public private(set) var collectSkippedCount = 0
 
   @ObservationIgnored private let repository: any ClipRepository
   @ObservationIgnored private let delivery: any PasteQueueDelivering
@@ -123,8 +130,36 @@ public final class PasteQueueModel {
     try? await repository.clip(id: id)
   }
 
+  public func startCollecting() {
+    collectedCount = 0
+    collectSkippedCount = 0
+    isCollecting = true
+  }
+
+  public func stopCollecting() {
+    isCollecting = false
+  }
+
+  /// Appends an already-accepted clip while Collect Mode is active.
+  @discardableResult
+  public func recordCapturedClip(_ id: UUID) -> Bool {
+    guard isCollecting else { return false }
+    queue.add(id)
+    collectedCount += 1
+    return true
+  }
+
+  /// Counts a copy rejected by privacy/capture policy while Collect Mode is active.
+  public func recordCollectSkip() {
+    guard isCollecting else { return }
+    collectSkippedCount += 1
+  }
+
   public func clear() {
     queue.clear()
+    isCollecting = false
+    collectedCount = 0
+    collectSkippedCount = 0
     generation &+= 1
   }
 
@@ -134,6 +169,7 @@ public final class PasteQueueModel {
   public func pasteNext() async -> PasteNextOutcome {
     guard !isPasting else { return .busy }
     guard !queue.isEmpty else { return .empty }
+    isCollecting = false
     isPasting = true
     defer { isPasting = false }
 

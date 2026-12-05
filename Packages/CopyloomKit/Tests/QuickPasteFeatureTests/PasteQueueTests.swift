@@ -189,6 +189,42 @@ struct PasteQueueModelTests {
     #expect(model.queue.remaining == [fresh.id])
   }
 
+  @Test("Collect Mode appends accepted copies, tracks privacy skips, and stops on paste or clear")
+  func collectModeLifecycle() async {
+    let first = fixture("field one")
+    let second = fixture("field two")
+    let repository = QuickPasteRepositorySpy(clips: [first, second])
+    let queue = PasteQueueModel(repository: repository, delivery: QueueDeliverySpy(result: .pasted))
+
+    // Inactive: captures and skips are ignored.
+    #expect(!queue.recordCapturedClip(first.id))
+    queue.recordCollectSkip()
+    #expect(queue.count == 0)
+    #expect(queue.collectSkippedCount == 0)
+
+    queue.startCollecting()
+    #expect(queue.isCollecting)
+    #expect(queue.recordCapturedClip(first.id))
+    queue.recordCollectSkip()
+    #expect(queue.recordCapturedClip(second.id))
+    #expect(queue.count == 2)
+    #expect(queue.collectedCount == 2)
+    #expect(queue.collectSkippedCount == 1)
+
+    // Starting Paste Next ends Collect Mode automatically.
+    _ = await queue.pasteNext()
+    #expect(!queue.isCollecting)
+    #expect(!queue.recordCapturedClip(first.id))
+
+    // Clear resets collect counts and stops collecting.
+    queue.startCollecting()
+    #expect(queue.collectedCount == 0)
+    #expect(queue.collectSkippedCount == 0)
+    queue.clear()
+    #expect(!queue.isCollecting)
+    #expect(queue.count == 0)
+  }
+
   private func fixture(_ text: String) -> ClipSummary {
     ClipSummary(
       id: UUID(), kind: .text, text: text, createdAt: .now, lastSeenAt: .now, copyCount: 1,
