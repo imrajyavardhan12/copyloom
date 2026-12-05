@@ -2,6 +2,7 @@ import AppKit
 import ClipDomain
 import ClipTransforms
 import LibraryFeature
+import QuickLookThumbnailing
 import QuickPasteFeature
 import SwiftUI
 import UniformTypeIdentifiers
@@ -783,6 +784,7 @@ private struct InspectorView: View {
   @State private var copiedResetTask: Task<Void, Never>?
   @State private var codeHighlight: CodeHighlightResult = .none
   @State private var highlightedPreviewText: String = ""
+  @State private var fileThumbnail: NSImage?
 
   /// Longest text rendered inline. A clip can be megabytes; laying all of it
   /// out would stall the window. Copy always uses the full text.
@@ -837,6 +839,7 @@ private struct InspectorView: View {
         copyError = false
         codeHighlight = .none
         highlightedPreviewText = ""
+        fileThumbnail = nil
         if clip.kind == .code {
           let previewText = String(clip.text.prefix(Self.textPreviewLimit))
           let limit = Self.textPreviewLimit
@@ -846,6 +849,21 @@ private struct InspectorView: View {
           guard !Task.isCancelled, model.selectedID == clip.id else { return }
           highlightedPreviewText = previewText
           codeHighlight = result
+          return
+        }
+        if clip.kind == .file {
+          let path = Self.filePath(for: clip)
+          guard FileManager.default.fileExists(atPath: path) else { return }
+          let request = QLThumbnailGenerator.Request(
+            fileAt: URL(fileURLWithPath: path),
+            size: CGSize(width: 240, height: 160),
+            scale: NSScreen.main?.backingScaleFactor ?? 2,
+            representationTypes: .thumbnail)
+          if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(
+            for: request), !Task.isCancelled, model.selectedID == clip.id
+          {
+            fileThumbnail = rep.nsImage
+          }
           return
         }
         guard clip.kind == .image else { return }
@@ -995,18 +1013,87 @@ private struct InspectorView: View {
 
   @ViewBuilder
   private func linkCard(for clip: ClipSummary) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      textCard(clip.text, monospaced: false)
-      if let url = URL(string: clip.text.trimmingCharacters(in: .whitespacesAndNewlines)),
-        let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme)
-      {
-        Button {
-          NSWorkspace.shared.open(url)
-        } label: {
-          Label("Open in Browser", systemImage: "arrow.up.right.square")
+    let trimmed = clip.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let url = URL(string: trimmed),
+      let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      let host = components.host, !host.isEmpty
+    {
+      let pathText = components.path == "/" ? "" : components.path
+      let cleanURL: String? = {
+        guard components.query != nil || components.fragment != nil else { return nil }
+        var stripped = components
+        stripped.query = nil
+        stripped.fragment = nil
+        return stripped.string
+      }()
+      VStack(alignment: .leading, spacing: 8) {
+        card {
+          VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+              HStack(spacing: 3) {
+                Image(systemName: scheme == "https" ? "lock.fill" : "globe")
+                  .font(.system(size: 9.5))
+                Text(scheme.uppercased())
+                  .font(.system(size: 10, weight: .semibold))
+              }
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 2)
+              .background(Color.primary.opacity(0.06), in: Capsule())
+
+              Text(host)
+                .font(.system(size: 13.5, weight: .semibold))
+                .lineLimit(1)
+              Spacer(minLength: 4)
+              Button {
+                copyInline(host, tag: "host")
+              } label: {
+                Image(systemName: copiedTag == "host" ? "checkmark" : "doc.on.doc")
+                  .font(.system(size: 11))
+                  .foregroundStyle(copiedTag == "host" ? Color.green : Color.secondary)
+              }
+              .buttonStyle(.borderless)
+              .help("Copy host")
+            }
+
+            if !pathText.isEmpty {
+              Text(pathText)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .textSelection(.enabled)
+            }
+
+            Text(String(trimmed.prefix(Self.textPreviewLimit)))
+              .font(.system(size: 12))
+              .foregroundStyle(.primary.opacity(0.85))
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
         }
-        .buttonStyle(.link)
+        HStack(spacing: 14) {
+          Button {
+            NSWorkspace.shared.open(url)
+          } label: {
+            Label("Open in Browser", systemImage: "arrow.up.right.square")
+          }
+          .buttonStyle(.link)
+
+          if let cleanURL {
+            Button {
+              copyInline(cleanURL, tag: "clean-url")
+            } label: {
+              Label(
+                copiedTag == "clean-url" ? "Copied Clean URL" : "Copy Without Query",
+                systemImage: copiedTag == "clean-url" ? "checkmark" : "link")
+            }
+            .buttonStyle(.link)
+          }
+        }
       }
+    } else {
+      textCard(clip.text, monospaced: false)
     }
   }
 
@@ -1079,27 +1166,56 @@ private struct InspectorView: View {
     .help("Copy \(label)")
   }
 
-  private func fileCard(for clip: ClipSummary) -> some View {
+  private static func filePath(for clip: ClipSummary) -> String {
     let firstLine =
       clip.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? clip.text
-    let path = (firstLine as NSString).expandingTildeInPath
+    return (firstLine as NSString).expandingTildeInPath
+  }
+
+  private func fileCard(for clip: ClipSummary) -> some View {
+    let path = Self.filePath(for: clip)
     let exists = FileManager.default.fileExists(atPath: path)
+    let fileSize =
+      exists
+      ? (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64)
+      : nil
     return VStack(alignment: .leading, spacing: 8) {
       card {
-        HStack(alignment: .top, spacing: 10) {
-          if exists {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+        VStack(alignment: .leading, spacing: 10) {
+          if let fileThumbnail {
+            Image(nsImage: fileThumbnail)
               .resizable()
-              .frame(width: 32, height: 32)
-              .accessibilityHidden(true)
+              .scaledToFit()
+              .frame(maxWidth: .infinity, maxHeight: 160)
+              .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+              .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+              }
+              .accessibilityLabel("File preview")
           }
-          VStack(alignment: .leading, spacing: 4) {
-            Text(ClipSnippet.rowTitle(for: clip))
-              .font(.system(size: 13.5, weight: .medium))
-            Text(clip.text)
-              .font(.system(.caption, design: .monospaced))
-              .foregroundStyle(.secondary)
-              .textSelection(.enabled)
+          HStack(alignment: .top, spacing: 10) {
+            if exists, fileThumbnail == nil {
+              Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                .resizable()
+                .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(spacing: 6) {
+                Text(ClipSnippet.rowTitle(for: clip))
+                  .font(.system(size: 13.5, weight: .medium))
+                if let fileSize {
+                  Text(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+              }
+              Text(clip.text)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            }
           }
         }
       }
