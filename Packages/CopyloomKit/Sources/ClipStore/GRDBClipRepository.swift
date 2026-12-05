@@ -279,6 +279,10 @@ struct GRDBClipRepository: ClipRepository, Sendable {
           arguments: [clipRowID]
         ) ?? ""
 
+      let normalizedOCR =
+        clip.recognizedText.flatMap {
+          $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : $0
+        } ?? ""
       try database.execute(
         sql: """
           INSERT INTO search_documents (clip_id, body, ocr, updated_at, applications)
@@ -288,7 +292,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
               updated_at = excluded.updated_at,
               applications = excluded.applications
           """,
-        arguments: [clipRowID, "", clip.recognizedText ?? "", capturedAt, applicationSearchText]
+        arguments: [clipRowID, "", normalizedOCR, capturedAt, applicationSearchText]
       )
 
       // When capture preflight already ran OCR and cleared sensitivity, mark
@@ -935,6 +939,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
 
   func markOCRIndexed(clipID: UUID, text: String, at date: Date) async throws {
     let milliseconds = date.millisecondsSince1970
+    let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : text
     try await pool.write { database in
       let clipRowID = try Self.clipRowID(id: clipID, database: database)
       // A clip deleted mid-scan throws `clipNotFound` above; the delete
@@ -944,7 +949,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
           UPDATE search_documents SET ocr = ?, updated_at = ?
           WHERE clip_id = ?
           """,
-        arguments: [text, milliseconds, clipRowID]
+        arguments: [normalized, milliseconds, clipRowID]
       )
       // Attempts are history, not reset: a job that errored twice then
       // scanned clean keeps its count.

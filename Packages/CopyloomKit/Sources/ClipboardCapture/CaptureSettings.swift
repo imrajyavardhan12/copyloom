@@ -101,11 +101,13 @@ public struct CaptureSettingsStore: @unchecked Sendable {
       return CaptureSettingsLoadResult(settings: .defaults, didFailClosed: false)
     }
 
-    // Legacy install (pre-versioning): migrate old keys forward.
+    // Legacy install (pre-versioning): migrate valid old keys forward, but fail
+    // closed if any present security key is corrupt or capture is enabled without exclusions.
     if !hasVersion, hasLegacy {
-      let migrated = readFieldsAllowingDefaults()
+      guard let migrated = readLegacyFieldsOrFailClosed() else {
+        return failClosed("Legacy capture settings are unreadable or incomplete.")
+      }
       var normalized = migrated.normalized()
-      // Never auto-enable capture through migration.
       normalized.capturePaused = normalized.captureEnabled && normalized.capturePaused
       persist(normalized)
       return CaptureSettingsLoadResult(settings: normalized, didFailClosed: false)
@@ -153,16 +155,24 @@ public struct CaptureSettingsStore: @unchecked Sendable {
 
   // MARK: - Private
 
-  private func readFieldsAllowingDefaults() -> CaptureSettings {
-    let enabled = defaults.object(forKey: Key.captureEnabled) as? Bool ?? false
-    let paused = defaults.object(forKey: Key.capturePaused) as? Bool ?? false
+  private func readLegacyFieldsOrFailClosed() -> CaptureSettings? {
+    let rawEnabled = defaults.object(forKey: Key.captureEnabled)
+    let rawPaused = defaults.object(forKey: Key.capturePaused)
+    let rawIgnored = defaults.object(forKey: Key.ignoredBundleIdentifiers)
+    let rawRetention = defaults.object(forKey: Key.retentionDays)
+
+    if rawEnabled != nil, !(rawEnabled is Bool) { return nil }
+    if rawPaused != nil, !(rawPaused is Bool) { return nil }
+    if rawIgnored != nil, !(rawIgnored is [String]) { return nil }
+    if rawRetention != nil, !(rawRetention is Int) { return nil }
+
+    let enabled = rawEnabled as? Bool ?? false
+    if enabled, rawIgnored == nil { return nil }
+    let paused = rawPaused as? Bool ?? false
     let ignored =
-      (defaults.object(forKey: Key.ignoredBundleIdentifiers) as? [String])
-      .map(Set.init)
+      (rawIgnored as? [String]).map(Set.init)
       ?? CaptureSettings.defaultIgnoredBundleIdentifiers
-    let retention =
-      defaults.object(forKey: Key.retentionDays) as? Int
-      ?? CaptureSettings.defaultRetentionDays
+    let retention = rawRetention as? Int ?? CaptureSettings.defaultRetentionDays
     return CaptureSettings(
       captureEnabled: enabled,
       capturePaused: paused,

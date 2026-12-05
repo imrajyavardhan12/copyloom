@@ -94,7 +94,8 @@ struct AttachmentStoreTests {
       try store.data(at: stored.relativePath, expectedSHA256: stored.sha256)
     }
 
-    // Tampered bytes fail SHA-256 verification both with and without explicit digest.
+    // Tampered bytes fail SHA-256 verification both with and without explicit digest,
+    // and re-storing the valid bytes self-heals the file atomically.
     try FileManager.default.removeItem(at: fileURL)
     try Data("tampered".utf8).write(to: fileURL)
     #expect(throws: AttachmentStoreError.checksumMismatch(stored.relativePath)) {
@@ -103,5 +104,35 @@ struct AttachmentStoreTests {
     #expect(throws: AttachmentStoreError.checksumMismatch(stored.relativePath)) {
       try store.data(at: stored.relativePath, expectedSHA256: stored.sha256)
     }
+    let healed = try store.store(data: Self.pngData, uti: "public.png")
+    #expect(healed == stored)
+    #expect(try store.data(at: stored.relativePath, expectedSHA256: stored.sha256) == Self.pngData)
+
+    // Dedupe hit on a symlinked leaf fails closed rather than silently succeeding.
+    try FileManager.default.removeItem(at: fileURL)
+    try FileManager.default.createSymbolicLink(at: fileURL, withDestinationURL: outside)
+    #expect(throws: AttachmentStoreError.symlinkNotAllowed(stored.relativePath)) {
+      try store.store(data: Self.pngData, uti: "public.png")
+    }
+  }
+
+  @Test("store rejects symlinked intermediate shard directory (T7)")
+  func storeRejectsSymlinkedShardDirectory() throws {
+    let (store, directory) = try isolatedStore()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let exfil = directory.appending(path: "exfil", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: exfil, withIntermediateDirectories: true)
+
+    let digest = ImageHasher.contentDigest(data: Self.pngData)
+    let relative = AttachmentStore.relativePath(digest: digest, fileExtension: "png")
+    let firstShard = String(relative.prefix(2))
+    let shardURL = store.url(for: firstShard)
+    try FileManager.default.createSymbolicLink(at: shardURL, withDestinationURL: exfil)
+
+    #expect(throws: AttachmentStoreError.symlinkNotAllowed(relative)) {
+      try store.store(data: Self.pngData, uti: "public.png")
+    }
+    #expect((try FileManager.default.contentsOfDirectory(atPath: exfil.path)).isEmpty)
   }
 }

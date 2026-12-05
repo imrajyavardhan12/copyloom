@@ -108,10 +108,17 @@ public final class ClipboardCaptureService {
     }
     let detector = sensitiveContentDetector
     let policy = policy
-    let kind: ClipKind? = await Task.detached(priority: .userInitiated) {
-      guard detector.inspect(text) == .safe else { return nil }
+    let scanTask = Task.detached(priority: .userInitiated) {
+      guard detector.inspect(text) == .safe else { return nil as ClipKind? }
       return explicitKind ?? policy.classifyKind(text)
-    }.value
+    }
+    let kind: ClipKind? = await withTaskCancellationHandler {
+      await scanTask.value
+    } onCancel: {
+      scanTask.cancel()
+    }
+    guard !Task.isCancelled else { return .noChange }
+    if let skip = stillAllowedToPersist(source: source) { return .skipped(skip) }
     guard let kind else { return .skipped(.sensitiveContent) }
     do {
       let summary = try await repository.saveAcceptedText(
@@ -135,6 +142,8 @@ public final class ClipboardCaptureService {
     case .skip(let reason):
       return .skipped(reason)
     case .allow(let width, let height, let recognizedText):
+      guard !Task.isCancelled else { return .noChange }
+      if let skip = stillAllowedToPersist(source: source) { return .skipped(skip) }
       do {
         let summary = try await repository.saveAcceptedImage(
           AcceptedImageClip(
@@ -153,6 +162,19 @@ public final class ClipboardCaptureService {
         return .failed(.storage)
       }
     }
+  }
+
+  /// Re-checks mutable capture policy after an off-main-actor scan so pausing,
+  /// disabling, or ignoring an app mid-scan never persists a clip.
+  private func stillAllowedToPersist(source: ClipSource?) -> CaptureSkipReason? {
+    guard configuration.isEnabled else { return .disabled }
+    guard !configuration.isPaused else { return .paused }
+    if let bundleID = source?.bundleIdentifier?.lowercased(),
+      configuration.ignoredBundleIdentifiers.contains(bundleID)
+    {
+      return .ignoredApplication
+    }
+    return nil
   }
 
   /// File references are stored as newline-joined POSIX paths, never as

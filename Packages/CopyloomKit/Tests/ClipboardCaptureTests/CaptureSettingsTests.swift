@@ -40,6 +40,22 @@ struct CaptureSettingsTests {
     #expect(second.settings == result.settings)
   }
 
+  @Test("legacy keys fail closed when capture is enabled without exclusions or rules are corrupt")
+  func legacyFailsClosedOnCorruptOrMissingExclusions() {
+    let missingExclusions = isolatedDefaults()
+    missingExclusions.set(true, forKey: "capture.enabled")
+    let r1 = CaptureSettingsStore(defaults: missingExclusions).load()
+    #expect(r1.didFailClosed == true)
+    #expect(r1.settings.captureEnabled == false)
+
+    let corruptRules = isolatedDefaults()
+    corruptRules.set(true, forKey: "capture.enabled")
+    corruptRules.set("not-an-array", forKey: "capture.ignoredBundleIdentifiers")
+    let r2 = CaptureSettingsStore(defaults: corruptRules).load()
+    #expect(r2.didFailClosed == true)
+    #expect(r2.settings.captureEnabled == false)
+  }
+
   @Test("fails closed when ignore rules are missing or unreadable")
   func failsClosedOnMissingRules() {
     let defaults = isolatedDefaults()

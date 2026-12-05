@@ -28,8 +28,9 @@ public struct StoredAttachment: Equatable, Sendable {
 ///
 /// Paths embed the layout version (`v1/` is the store root itself), so a
 /// future layout migrates by version prefix instead of a directory walk.
-/// Writes are atomic (private temp file + rename); duplicate bytes reuse the
-/// existing file. Metadata lives in SQLite; this type only moves bytes.
+/// All reads, writes, and removals traverse strictly from `root` via
+/// `openat(..., O_NOFOLLOW)` descriptors (T7), write private `0600` temp files
+/// with atomic `renameat`, and verify SHA-256 integrity on read and reuse.
 public struct AttachmentStore: @unchecked Sendable {
   private static let fileExtensionsByUTI = [
     "public.png": "png",
@@ -65,7 +66,11 @@ public struct AttachmentStore: @unchecked Sendable {
   }
 
   public func prepare() throws {
-    try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+    try fileManager.createDirectory(
+      at: root,
+      withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700]
+    )
   }
 
   public func url(for relativePath: String) -> URL {
@@ -80,29 +85,53 @@ public struct AttachmentStore: @unchecked Sendable {
     }
     let digest = ImageHasher.contentDigest(data: data)
     let relativePath = Self.relativePath(digest: digest, fileExtension: fileExtension)
-    let destination = url(for: relativePath)
-    if fileManager.fileExists(atPath: destination.path) {
-      return StoredAttachment(
-        sha256: digest, relativePath: relativePath, byteCount: data.count)
+    guard let components = Self.validatedComponents(of: relativePath),
+      let leaf = components.last
+    else {
+      throw AttachmentStoreError.invalidPath(relativePath)
     }
 
-    try fileManager.createDirectory(
-      at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let temporary = root.appending(path: "tmp-\(UUID().uuidString)", directoryHint: .notDirectory)
-    // Create the temp file with 0600 permissions before writing bytes, then
-    // rename atomically; stores run one at a time under the database writer.
-    do {
-      let descriptor = Darwin.open(
-        temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
-      guard descriptor >= 0 else {
-        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    let chain = try openDirectoryChain(
+      for: components, createMissing: true, path: relativePath)
+    defer { Self.closeAll(chain) }
+    let rootFD = chain[0]
+    let shardFD = chain[chain.count - 1]
+
+    // Dedupe hit: verify the existing destination via O_NOFOLLOW + S_IFREG + SHA-256.
+    // Symlinks fail closed; tampered bytes fall through and are replaced atomically.
+    let existingFD = openat(shardFD, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    if existingFD >= 0 {
+      var info = stat()
+      let isRegular = fstat(existingFD, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+      let handle = FileHandle(fileDescriptor: existingFD, closeOnDealloc: true)
+      if isRegular, let existingBytes = try? handle.readToEnd(),
+        ImageHasher.contentDigest(data: existingBytes) == digest
+      {
+        return StoredAttachment(
+          sha256: digest, relativePath: relativePath, byteCount: data.count)
       }
-      let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+      if !isRegular {
+        throw AttachmentStoreError.notARegularFile(relativePath)
+      }
+    } else if errno == ELOOP {
+      throw AttachmentStoreError.symlinkNotAllowed(relativePath)
+    }
+
+    let tempName = "tmp-\(UUID().uuidString)"
+    let tempFD = openat(
+      rootFD, tempName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
+    guard tempFD >= 0 else {
+      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    do {
+      let handle = FileHandle(fileDescriptor: tempFD, closeOnDealloc: true)
       try handle.write(contentsOf: data)
       try handle.close()
-      try fileManager.moveItem(at: temporary, to: destination)
+      guard renameat(rootFD, tempName, shardFD, leaf) == 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+      }
     } catch {
-      try? fileManager.removeItem(at: temporary)
+      unlinkat(rootFD, tempName, 0)
       throw error
     }
     return StoredAttachment(
@@ -119,12 +148,13 @@ public struct AttachmentStore: @unchecked Sendable {
       throw AttachmentStoreError.invalidPath(relativePath)
     }
 
-    let parent = try openParentDirectory(for: components, path: relativePath)
-    let descriptor = openat(parent, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    let openCode = errno
-    Darwin.close(parent)
+    let chain = try openDirectoryChain(
+      for: components, createMissing: false, path: relativePath)
+    defer { Self.closeAll(chain) }
+    let parentFD = chain[chain.count - 1]
+    let descriptor = openat(parentFD, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     guard descriptor >= 0 else {
-      throw Self.openFailure(openCode, path: relativePath)
+      throw Self.openFailure(errno, path: relativePath)
     }
 
     var info = stat()
@@ -162,23 +192,24 @@ public struct AttachmentStore: @unchecked Sendable {
     }
   }
 
-  /// Deletes the files strictly beneath `root`, then each one's shard folders
-  /// once they are empty. Invalid paths and symlinks along the way are skipped.
+  /// Deletes the files strictly beneath `root`, then prunes empty shard folders
+  /// via the already-validated parent descriptors (`unlinkat(..., AT_REMOVEDIR)`).
+  /// Invalid paths and symlinks along the way are skipped.
   public func remove(relativePaths: [String]) {
     for path in relativePaths {
       guard let components = Self.validatedComponents(of: path),
         let leaf = components.last,
-        let parent = try? openParentDirectory(for: components, path: path)
+        let chain = try? openDirectoryChain(for: components, createMissing: false, path: path)
       else {
         continue
       }
-      unlinkat(parent, leaf, 0)
-      Darwin.close(parent)
-      // `rmdir` refuses a folder that isn't empty, so this stops at the
-      // first one still in use, and never goes above the root.
-      var folder = url(for: path).deletingLastPathComponent()
-      while folder.path.count > root.path.count, rmdir(folder.path) == 0 {
-        folder = folder.deletingLastPathComponent()
+      defer { Self.closeAll(chain) }
+      unlinkat(chain[chain.count - 1], leaf, 0)
+      // Prune empty shard directories strictly inside `root` without path-based rmdir.
+      for depth in stride(from: components.count - 2, through: 0, by: -1) {
+        if unlinkat(chain[depth], components[depth], AT_REMOVEDIR) != 0 {
+          break
+        }
       }
     }
   }
@@ -202,21 +233,51 @@ public struct AttachmentStore: @unchecked Sendable {
     return String(stem)
   }
 
-  private func openParentDirectory(for components: [String], path: String) throws -> Int32 {
-    var directory = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-    guard directory >= 0 else {
+  /// Opens `root` and every directory component preceding the leaf with
+  /// `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`. Returns `[rootFD, shard1FD, ...]`.
+  private func openDirectoryChain(
+    for components: [String], createMissing: Bool, path: String
+  ) throws -> [Int32] {
+    let rootFD = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    guard rootFD >= 0 else {
       throw Self.openFailure(errno, path: path)
     }
-    for component in components.dropLast() {
-      let next = openat(directory, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-      let code = errno
-      Darwin.close(directory)
-      guard next >= 0 else {
-        throw Self.openFailure(code, path: path)
+    var fds: [Int32] = [rootFD]
+    do {
+      for component in components.dropLast() {
+        let parent = fds[fds.count - 1]
+        if createMissing {
+          if mkdirat(parent, component, mode_t(0o700)) != 0, errno != EEXIST {
+            throw Self.openFailure(errno, path: path)
+          }
+        }
+        let next = openat(parent, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard next >= 0 else {
+          let code = errno
+          if code == ELOOP || Self.isSymlink(in: parent, name: component) {
+            throw AttachmentStoreError.symlinkNotAllowed(path)
+          }
+          throw Self.openFailure(code, path: path)
+        }
+        fds.append(next)
       }
-      directory = next
+      return fds
+    } catch {
+      Self.closeAll(fds)
+      throw error
     }
-    return directory
+  }
+
+  private static func closeAll(_ fds: [Int32]) {
+    for fd in fds {
+      Darwin.close(fd)
+    }
+  }
+
+  private static func isSymlink(in parentFD: Int32, name: String) -> Bool {
+    var info = stat()
+    return fstatat(parentFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0
+      && (info.st_mode & S_IFMT) == S_IFLNK
   }
 
   private static func openFailure(_ code: Int32, path: String) -> AttachmentStoreError {
