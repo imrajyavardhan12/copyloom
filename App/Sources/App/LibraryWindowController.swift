@@ -133,7 +133,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       return
     }
     let load = model.summon()
-    searchField(in: window)?.stringValue = ""
+    if let field = searchField(in: window), !field.stringValue.isEmpty {
+      field.stringValue = ""
+    }
+    positionOnActiveScreen(window)
     show()
     focusSearch(in: window)
     Task { @MainActor in
@@ -187,6 +190,31 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   private func updateInspectorPresentation() {
     model.setInspectorPresented(
       window?.isVisible == true && window?.occlusionState.contains(.visible) == true)
+  }
+
+  /// Moves the panel onto the display under the pointer when its saved
+  /// position lies on another screen (or an unplugged display), preserving
+  /// the user's preferred window size and same-screen position.
+  private func positionOnActiveScreen(_ window: NSWindow) {
+    let mouse = NSEvent.mouseLocation
+    guard
+      let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
+        ?? NSScreen.main ?? NSScreen.screens.first
+    else {
+      return
+    }
+    let visible = screen.visibleFrame
+    let frame = window.frame
+    let center = CGPoint(x: frame.midX, y: frame.midY)
+    guard !visible.contains(center) else { return }
+    let width = min(frame.width, visible.width)
+    let height = min(frame.height, visible.height)
+    let origin = CGPoint(
+      x: min(max(visible.midX - width / 2, visible.minX), visible.maxX - width),
+      y: min(max(visible.midY - height / 2, visible.minY), visible.maxY - height)
+    )
+    window.setFrame(
+      NSRect(origin: origin, size: NSSize(width: width, height: height)), display: false)
   }
 
   private func ensureWindow() -> NSWindow {

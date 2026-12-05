@@ -658,11 +658,37 @@ struct LibraryModelTests {
     #expect(surface.delivery.delivered.map(\.id) == [clip.id])
   }
 
-  @Test("a summon drops the last session's list at once, so arrows can't pick from it")
-  func summonDropsStaleList() async {
+  @Test(
+    "warm summon keeps History rows visible while blocking arrows and selecting the fresh top clip"
+  )
+  func warmSummonReusesRowsSafely() async {
+    let first = summary(kind: .text, text: "one")
+    let second = summary(kind: .text, text: "two")
+    let newest = summary(kind: .text, text: "newest")
+    let surface = makeSurface([first, second])
+    await surface.model.summon().value
+    surface.model.select(id: second.id)
+
+    await surface.repository.replaceResults([newest, first, second])
+    let load = surface.model.summon()
+    // Existing History rows remain mounted, but arrows cannot move while loading.
+    #expect(surface.model.isLoading)
+    #expect(surface.model.items.map(\.id) == [first.id, second.id])
+    #expect(surface.model.selectedID == first.id)
+    surface.model.moveSelection(by: 1)
+    #expect(surface.model.selectedID == first.id)
+
+    await load.value
+    #expect(!surface.model.isLoading)
+    #expect(surface.model.items.map(\.id) == [newest.id, first.id, second.id])
+    #expect(surface.model.selectedID == newest.id)
+  }
+
+  @Test("summoning from another section drops its stale list immediately")
+  func summonDropsNonHistoryList() async {
     let clip = summary(kind: .text, text: "one")
     let surface = makeSurface([clip])
-    await surface.model.summon().value
+    await surface.model.select(section: .images)
 
     let load = surface.model.summon()
     surface.model.moveSelection(by: 1)
@@ -1108,7 +1134,7 @@ private struct InspectorObservationHost: View {
 }
 
 private actor LibraryRepositorySpy: ClipRepository {
-  private let results: [ClipSummary]
+  private var results: [ClipSummary]
   private var queries: [SearchQuery] = []
   private var pins: [(UUID, Bool)] = []
   private var favorites: [(UUID, Bool)] = []
@@ -1188,6 +1214,10 @@ private actor LibraryRepositorySpy: ClipRepository {
 
   func seedOCR(id: UUID, status: OCRJobStatus) {
     ocrJobs[id] = OCRJobInfo(status: status, attempts: 0)
+  }
+
+  func replaceResults(_ newResults: [ClipSummary]) {
+    results = newResults
   }
 
   func count() async throws -> Int { results.count }

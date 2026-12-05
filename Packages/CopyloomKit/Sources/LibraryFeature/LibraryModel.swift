@@ -532,7 +532,11 @@ public final class LibraryModel {
   }
 
   public func refresh() async {
-    await runQuery(text: [], filters: section.baseFilters)
+    await refresh(selectFirst: false)
+  }
+
+  private func refresh(selectFirst: Bool) async {
+    await runQuery(text: [], filters: section.baseFilters, selectFirst: selectFirst)
   }
 
   public func search(_ input: String) async {
@@ -591,26 +595,38 @@ public final class LibraryModel {
   }
 
   /// A fresh summon: History, no search, the first result selected (by
-  /// `replaceItems`). The reset is immediate and the list stays empty until
-  /// History loads; the returned load is what a Return or ⌘1–9 pressed
-  /// meanwhile waits for.
+  /// `replaceItems`). When reopening onto an already settled History list,
+  /// rows stay visible while refreshing to avoid tearing down and rebuilding
+  /// the SwiftUI list; `isLoading` still blocks arrow navigation and Return /
+  /// ⌘1–9 wait for the fresh results.
   @discardableResult
   public func summon() -> Task<Void, Never> {
+    let canReuseVisibleHistory =
+      section == .history
+      && activeCollectionID == nil
+      && activeSmartQueryID == nil
+      && requestedQuery == ""
+      && queryDebounce == nil
+      && !isLoading
+      && !items.isEmpty
     section = .history
     activeCollectionID = nil
     activeSmartQueryID = nil
-    // Nothing from the last session to show or pick while History loads; a
-    // load still running from it is now stale.
+    // A load still running from the last session is now stale.
     requestGeneration &+= 1
-    items = []
+    if canReuseVisibleHistory {
+      selectedID = acceptsDelivery ? items.first?.id : nil
+    } else {
+      items = []
+      selectedID = nil
+    }
     isLoading = true
-    selectedID = nil
     deliveryError = nil
     errorMessage = nil
     cancelPendingQuery()
     return Task {
       await commitPendingDelete()
-      await refresh()
+      await refresh(selectFirst: true)
     }
   }
 
@@ -705,7 +721,7 @@ public final class LibraryModel {
   }
 
   public func moveSelection(by offset: Int) {
-    guard !items.isEmpty else { return }
+    guard !isLoading, !items.isEmpty else { return }
     let current = items.firstIndex(where: { $0.id == selectedID }) ?? (offset > 0 ? -1 : 0)
     select(id: items[min(max(current + offset, 0), items.count - 1)].id)
   }
@@ -1229,16 +1245,21 @@ public final class LibraryModel {
     }
   }
 
-  private func runQuery(text: [SearchTextClause], filters: [SearchFilter]) async {
+  private func runQuery(
+    text: [SearchTextClause],
+    filters: [SearchFilter],
+    selectFirst: Bool = false
+  ) async {
     let query = SearchQuery(text: text, filters: filters)
     let loader: @MainActor (Int) async throws -> [ClipSummary] = { [repository] offset in
       try await repository.search(query, limit: Self.pageSize, offset: offset)
     }
     activePageLoader = loader
-    await replaceItems { try await loader(0) }
+    await replaceItems(selectFirst: selectFirst) { try await loader(0) }
   }
 
   private func replaceItems(
+    selectFirst: Bool = false,
     _ operation: () async throws -> [ClipSummary]
   ) async {
     requestGeneration &+= 1
@@ -1254,11 +1275,15 @@ public final class LibraryModel {
       items = newItems
       fetchedOffset = rawItems.count
       hasMoreItems = rawItems.count == Self.pageSize
-      if let selectedID, !newItems.contains(where: { $0.id == selectedID }) {
-        self.selectedID = nil
+      if selectFirst {
+        self.selectedID = acceptsDelivery ? newItems.first?.id : nil
+      } else {
+        if let selectedID, !newItems.contains(where: { $0.id == selectedID }) {
+          self.selectedID = nil
+        }
+        // As the clipboard surface, Return always has a clip to deliver.
+        if acceptsDelivery, self.selectedID == nil { self.selectedID = newItems.first?.id }
       }
-      // As the clipboard surface, Return always has a clip to deliver.
-      if acceptsDelivery, self.selectedID == nil { self.selectedID = newItems.first?.id }
     } catch {
       guard generation == requestGeneration else { return }
       items = []

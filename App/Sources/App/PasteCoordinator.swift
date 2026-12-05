@@ -78,20 +78,26 @@ final class PasteCoordinator: ClipDelivering {
       return
     }
 
+    let wasAlreadyFrontmost =
+      NSWorkspace.shared.frontmostApplication?.processIdentifier
+      == targetApplication.processIdentifier
     onBeforePaste()
-    guard targetApplication.activate(options: []) else {
-      onStatus("Copied; Copyloom could not reactivate the original application.")
-      return
-    }
-    guard await waitUntilFrontmost(targetApplication) else {
-      onStatus("Copied; the original application did not become active in time.")
-      return
+    if !wasAlreadyFrontmost {
+      guard targetApplication.activate(options: []) else {
+        onStatus("Copied; Copyloom could not reactivate the original application.")
+        return
+      }
+      guard await waitUntilFrontmost(targetApplication) else {
+        onStatus("Copied; the original application did not become active in time.")
+        return
+      }
     }
 
-    // A nonactivating panel can make the target app remain frontmost while its
-    // text field is not yet key again. Give AppKit one short focus-settling
-    // window before posting Command-V, then verify the target did not change.
-    try? await Task.sleep(for: .milliseconds(120))
+    // A nonactivating panel leaves the target app frontmost while borrowing
+    // key-window status; give AppKit a short focus-settling window after
+    // hiding (shorter when the app never lost frontmost status), then verify
+    // the frontmost PID did not change (T5).
+    try? await Task.sleep(for: .milliseconds(wasAlreadyFrontmost ? 50 : 120))
     guard
       NSWorkspace.shared.frontmostApplication?.processIdentifier
         == targetApplication.processIdentifier
