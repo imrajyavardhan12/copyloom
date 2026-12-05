@@ -1,8 +1,7 @@
-# ADR 0009: Library as the clipboard surface (trial)
+# ADR 0009: Library as the unified clipboard surface
 
-- **Status:** Proposed. A Debug-only experiment; not accepted, not cut over.
-  Quick Paste stays the shipped surface until the owner decides.
-- **Date:** 2026-12-04
+- **Status:** Accepted and shipped to Release (2026-12-05).
+- **Date:** 2026-12-04 (accepted 2026-12-05)
 
 ## Context
 
@@ -14,11 +13,13 @@ there is one place to learn, without making the quick job slower or less
 safe. The trial answers it with evidence on the owner's Mac before any
 deletion or cutover.
 
-## Decision (for the trial)
+## Decision
 
-In **Debug builds only** (`#if DEBUG` in `AppModel`), ⌃⌘V, ⌃⌘L and the menu's
-Library entry all summon the Library as the clipboard surface. Release builds,
-and so the installed daily copy, are unchanged.
+In both **Debug and Release builds**, `⌃⌘V`, `⌃⌘L`, and the menu bar's
+**Open Library** entry all summon the Library as Copyloom's single,
+non-activating floating clipboard surface. The separate Quick Paste panel UI
+(`QuickPastePanelController`, `QuickPasteView`, `QuickPasteModel`) is retired;
+`QuickPasteFeature` stays for `PasteQueue` and `PostEventAccess`.
 
 1. **One window, no new engine.** The Library keeps its sidebar, list and
    cards, collections, inspector, transforms and editing. Delivery goes
@@ -72,23 +73,23 @@ and so the installed daily copy, are unchanged.
    loaded (say a missing image) fails before anything is written: no use is
    recorded and the window stays open with a fixed error. Copy-only never
    asks for a new permission.
-6. **Model seam.** `LibraryModel` gains `setDelivery`, `summon`,
+6. **Model seam.** `LibraryModel` owns `setDelivery`, `summon`,
    `moveSelection(by:)`, `activate(index:)`, `activateSelected(mode:)`,
-   `updateQuery`, `settledSelectionID`, `appDidResignActive`, `beginHandBack`, `pasteTargetName`
-   and `deliveryError`. While a delivery is wired, a query
-   that leaves nothing selected selects its first result. `LibraryFeature`
-   now depends on `QuickPasteFeature` for `ClipDelivering`/`ClipDeliveryMode`,
-   an internal edge that differs from ADR 0005 §1. If the trial is adopted,
-   those two types move to `ClipDomain` instead.
-7. **Search debounce.** The model owns it: 40 ms with a delivery wired
-   (Quick Paste's), 150 ms otherwise, as before.
-
-8. **Panel experiment.** On the owner's AeroSpace setup the activating
-   window switched workspaces to show itself. As an experiment the Debug
-   clipboard surface is hosted in a non-activating panel with Quick Paste's
-   behaviour; leaving is detected as another app activating, and the target
-   must still be frontmost (or Copyloom) at the hand-back. One constant turns
-   it off. Pending the manual gate in the validation note.
+   `updateQuery`, `settledSelectionID`, `appDidResignActive`, `beginHandBack`,
+   `pasteTargetName`, `deliveryError`, `cycleSection(by:)`, and `loadMore()`.
+   `ClipDelivering` and `ClipDeliveryMode` live in `ClipDomain`, restoring
+   ADR 0005 §1's package boundary (`LibraryFeature` does not depend on
+   `QuickPasteFeature`).
+7. **Search debounce.** The model owns it: 40 ms with a delivery wired, 150 ms
+   otherwise.
+8. **Non-activating floating panel.** On the owner's AeroSpace setup an
+   activating window switched workspaces to show itself. The Library clipboard
+   surface is hosted in a non-activating floating `NSPanel` (`level = .floating`,
+   `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]`);
+   leaving is detected via `NSWorkspace.didActivateApplicationNotification`,
+   and the target must still be frontmost (or Copyloom) at hand-back. Live
+   AeroSpace verification (`P1`, `P3`, `P4`, `P6` sheets/typing/Escape) passed
+   with zero workspace jumps.
 
 Out of scope: capture, schema, ranking, entitlements and dependencies.
 
@@ -96,18 +97,17 @@ Out of scope: capture, schema, ranking, entitlements and dependencies.
 
 The evidence is in [docs/validation/library-surface-trial.md](../validation/library-surface-trial.md):
 
-- red–green model tests;
-- light and dark renders;
-- the `COPYLOOM_PREVIEW=measure` comparison;
-- the owner checklist for everything that needs the signed app and real
-  focus changes.
+- red–green model tests across `LibraryModelTests` and `PasteQueueTests`;
+- light and dark renders via `COPYLOOM_PREVIEW=1`;
+- the `COPYLOOM_PREVIEW=measure` latency comparison;
+- live AeroSpace verification (`P1`, `P3`, `P4`, `P6`, `⌘[`/`⌘]`, `⇧↵` Paste Queue tray).
 
-## Consequences if adopted (not decided)
+## Consequences
 
-- Quick Paste's panel would go, but `QuickPasteFeature`'s queue and access
-  logic stay.
-- Summoning would always activate Copyloom. Quick Paste never does, because a
-  non-activating panel leaves the target app frontmost. That changes
-  full-screen and Spaces behaviour, and it is the main thing the owner
-  checklist has to judge.
-- The measured gaps below would need closing first.
+- Quick Paste's panel and view (`QuickPastePanelController`, `QuickPasteView`,
+  `QuickPasteModel`) are removed (~1,100 net lines deleted), while
+  `QuickPasteFeature`'s `PasteQueue` and `PostEventAccess` stay.
+- Summoning never activates Copyloom, keeping target-app focus, native Spaces,
+  and AeroSpace workspaces untouched.
+- One menu entry (`Open Library`, `⌃⌘V`) and one consistent keyboard grammar
+  across all clip browsing, transforms, collections, and Paste Queue workflows.

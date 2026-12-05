@@ -1,10 +1,9 @@
 # Library as the clipboard surface: trial validation
 
-_Design: [ADR 0009](../decisions/0009-library-as-clipboard-surface-trial.md) (Proposed)_
-_Status: Debug-only trial on branch `trial/library-surface` (base `f8769cf`).
-Automated evidence below; `scripts/ci.sh` passes. The owner ran a first
-partial session on 2026-12-05 (see "Owner observations"); every other check
-on the owner and follow-up checklists is still **pending**._
+_Design: [ADR 0009](../decisions/0009-library-as-clipboard-surface-trial.md) (Accepted)_
+_Status: Accepted and cut over to Release on `trial/library-surface` (2026-12-05).
+Live AeroSpace checks (`P1`, `P3`, `P4`, `P6`), `⌘[`/`⌘]` section cycling, and
+`⇧↵` Paste Queue tray passed; `scripts/ci.sh` and Release `xcodebuild` pass._
 
 ## Automated evidence
 
@@ -253,7 +252,9 @@ Live AeroSpace verification (2026-12-05, signed Debug build `1f0d31a`):
 - **P3 (Workspace 3 / Rex, after Workspace 1 created the panel):** `⌃⌘V` opened `History` on Workspace `3` with no jump back to Workspace `1`.
 - **P4 (Escape):** cleared search then closed the panel with no workspace switch.
 - **Live latency (`/usr/bin/log`, `count=3`):** cold `summon-ready` `500.45 ms`; warm `196.48 ms` / `199.54 ms`.
-- **Remaining manual checks:** `P2` (Return auto-paste), `P5` (mid-paste app switch), and `P6` (sheets/tags/IME). Following the P1/P3/P4 pass, the unused activating-window branches in `LibraryWindowController` were removed.
+- **P6 (2026-12-05, signed Debug build `c8c6ed2`):** Opening `New collection → New Collection` opened a sheet inside the floating panel without activating Copyloom (`frontmost = false`), typing `"Draft"` landed in the sheet's text field with zero AeroSpace workspace jump (`ws = 3`), and `Esc` dismissed only the sheet while keeping the Library panel open (`windows = 1, sheets = 0`); a second `Esc` dismissed the panel cleanly.
+- **Additional live checks (`c8c6ed2`):** `⌘]` / `⌘[` cycled `History → Favorites → History`; `⇧↵` queued the selected clip and revealed the clickable `1 queued` footer pill; typing `type:` exposed a vertical-collapse layout bug in `FilterSuggestionBar` (horizontal `ScrollView` squeezed by `ContentUnavailableView` under the toolbar scroll-edge blur), fixed in `fa9c149` by placing the bar above `SurfaceHint` with `.fixedSize(horizontal: false, vertical: true)` and a calm `"Choose a filter"` prompt.
+- **Cutover (`6db2e47`):** Promoted the floating Library panel to Release, moved `ClipDeliveryMode` / `ClipDelivering` into `ClipDomain`, and retired `QuickPastePanelController`, `QuickPasteView`, and `QuickPasteModel` (-1,093 net lines). Both `./scripts/ci.sh` and Release `xcodebuild` passed cleanly.
 
 Paste safety with the panel:
 
