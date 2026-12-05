@@ -781,6 +781,8 @@ private struct InspectorView: View {
   @State private var ocrText: String?
   @State private var copiedTag: String?
   @State private var copiedResetTask: Task<Void, Never>?
+  @State private var codeHighlight: CodeHighlightResult = .none
+  @State private var highlightedPreviewText: String = ""
 
   /// Longest text rendered inline. A clip can be megabytes; laying all of it
   /// out would stall the window. Copy always uses the full text.
@@ -833,6 +835,19 @@ private struct InspectorView: View {
         ocrText = nil
         copiedTag = nil
         copyError = false
+        codeHighlight = .none
+        highlightedPreviewText = ""
+        if clip.kind == .code {
+          let previewText = String(clip.text.prefix(Self.textPreviewLimit))
+          let limit = Self.textPreviewLimit
+          let result = await Task.detached(priority: .userInitiated) {
+            LightweightCodeHighlighter().highlight(previewText, maxCharacters: limit)
+          }.value
+          guard !Task.isCancelled, model.selectedID == clip.id else { return }
+          highlightedPreviewText = previewText
+          codeHighlight = result
+          return
+        }
         guard clip.kind == .image else { return }
         let image = await model.loadPreview(for: clip)
         guard !Task.isCancelled, model.selectedID == clip.id else { return }
@@ -919,8 +934,10 @@ private struct InspectorView: View {
       fileCard(for: clip)
     case .link:
       linkCard(for: clip)
-    case .text, .code:
-      textCard(clip.text, monospaced: clip.kind == .code)
+    case .text:
+      textCard(clip.text, monospaced: false)
+    case .code:
+      codeCard(clip.text)
     }
   }
 
@@ -941,6 +958,32 @@ private struct InspectorView: View {
           .font(.system(.body, design: monospaced ? .monospaced : .default))
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if text.utf8.count > Self.textPreviewLimit {
+        Text("Showing the first 20,000 characters. Copy uses the full text.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private func codeCard(_ text: String) -> some View {
+    let preview =
+      !highlightedPreviewText.isEmpty
+      ? highlightedPreviewText : String(text.prefix(Self.textPreviewLimit))
+    return VStack(alignment: .leading, spacing: 6) {
+      card {
+        if !codeHighlight.spans.isEmpty, preview == highlightedPreviewText {
+          Text(highlightedCode(preview, result: codeHighlight))
+            .font(.system(.body, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          Text(preview)
+            .font(.system(.body, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
       }
       if text.utf8.count > Self.textPreviewLimit {
         Text("Showing the first 20,000 characters. Copy uses the full text.")
@@ -1167,6 +1210,9 @@ private struct InspectorView: View {
         if clip.text.utf8.count <= Self.statisticsLimit {
           metadataRow("Characters", "\(clip.text.count)")
           if clip.kind == .code {
+            if let language = codeHighlight.language {
+              metadataRow("Language", language.displayName)
+            }
             metadataRow(
               "Lines", "\(clip.text.split(separator: "\n", omittingEmptySubsequences: false).count)"
             )

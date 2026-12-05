@@ -1,6 +1,7 @@
 import AppKit
 import ClipDomain
 import ClipTransforms
+import LibraryFeature
 import SwiftUI
 
 /// Presentation pieces shared by Quick Paste and the Library, so a clip looks
@@ -221,6 +222,30 @@ func highlightedSnippet(_ text: String, matching query: String) -> AttributedStr
       attributed[range].inlinePresentationIntent = .stronglyEmphasized
       attributed[range].backgroundColor = Color.accentColor.opacity(0.16)
       searchStart = range.upperBound
+    }
+  }
+  return attributed
+}
+
+/// Applies quiet, semantic syntax tinting (ADR 0006 option D) without altering
+/// a single character of the plain text so VoiceOver reads it unchanged.
+func highlightedCode(_ text: String, result: CodeHighlightResult) -> AttributedString {
+  var attributed = AttributedString(text)
+  for span in result.spans {
+    guard let lower = AttributedString.Index(span.range.lowerBound, within: attributed),
+      let upper = AttributedString.Index(span.range.upperBound, within: attributed)
+    else {
+      continue
+    }
+    switch span.kind {
+    case .comment:
+      attributed[lower..<upper].foregroundColor = .secondary
+    case .string:
+      attributed[lower..<upper].foregroundColor = .teal
+    case .keyword:
+      attributed[lower..<upper].foregroundColor = .indigo
+    case .number:
+      attributed[lower..<upper].foregroundColor = .orange
     }
   }
   return attributed

@@ -1,6 +1,6 @@
 # ADR 0006: Syntax highlighting for code previews
 
-- **Status:** Accepted (option E: no dependency in M3)
+- **Status:** Accepted — option E in M3, upgraded to option D (zero-dependency `CodeHighlighter`) in M4 (2026-12-05).
 - **Date:** 2026-10-13
 
 ## Context
