@@ -808,6 +808,23 @@ struct LibraryModelTests {
     #expect(await surface.repository.deletedIDs() == [first.id])
   }
 
+  @Test("a superseded summon still commits its pending delete and never resurrects the clip")
+  func supersededSummonStillCommitsPendingDelete() async {
+    let first = summary(kind: .text, text: "one")
+    let second = summary(kind: .text, text: "two")
+    let surface = makeSurface([first, second])
+    await surface.model.summon().value
+
+    await surface.model.scheduleDelete(id: first.id, timeout: .seconds(60))
+    let firstSummon = surface.model.summon()
+    let secondSummon = surface.model.summon()
+    await firstSummon.value
+    await secondSummon.value
+
+    #expect(surface.model.pendingDelete == nil)
+    #expect(await surface.repository.deletedIDs() == [first.id])
+  }
+
   @Test(
     "Return right after typing delivers the typed query's result, never the old selection",
     arguments: [ClipDeliveryMode.primary, .copyOnly])

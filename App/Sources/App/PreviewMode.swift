@@ -298,6 +298,7 @@
       // Empty state.
       await libraryModel.select(section: .favorites)
       for clip in libraryModel.items { await libraryModel.toggleFavorite(id: clip.id) }
+      await libraryModel.refresh()
       await render(
         LibraryView(model: libraryModel), size: CGSize(width: 1100, height: 700),
         name: "library-empty-\(scheme)", appearance: appearance, in: directory)

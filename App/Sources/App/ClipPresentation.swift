@@ -29,6 +29,7 @@ final class MinuteClock {
   private(set) var now = Date()
 
   func run() async {
+    guard !Task.isCancelled else { return }
     let current = Date()
     let elapsed = abs(current.timeIntervalSince(now))
     let firstDelay: Double
@@ -36,7 +37,7 @@ final class MinuteClock {
       now = current
       firstDelay = 60
     } else {
-      firstDelay = max(1, 60 - elapsed)
+      firstDelay = 60 - elapsed
     }
     try? await Task.sleep(for: .seconds(firstDelay), tolerance: .seconds(5))
     while !Task.isCancelled {

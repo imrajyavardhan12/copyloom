@@ -13,7 +13,7 @@ import os
 @Observable
 final class LibraryWindowBridge {
   var searchQuery = ""
-  var acknowledgedSearchClearRevision = 0
+  @ObservationIgnored var acknowledgedSearchClearRevision = 0
   var transformPaletteRequestCount = 0
 
   func requestTransformPalette() {

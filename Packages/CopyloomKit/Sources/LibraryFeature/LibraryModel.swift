@@ -270,7 +270,7 @@ public final class LibraryModel {
   @ObservationIgnored private var importTask: Task<LibraryImportSummary, Error>?
   @ObservationIgnored private var pendingImport: URL?
   @ObservationIgnored private var pendingDeleteTask: Task<Void, Never>?
-  @ObservationIgnored private var inFlightDeleteTask: Task<Void, Never>?
+  @ObservationIgnored private var inFlightDeleteTask: Task<Bool, Never>?
   @ObservationIgnored private var activePrefetchTask: Task<[ClipSummary], Error>?
   @ObservationIgnored private var pendingDeleteGeneration = 0
   @ObservationIgnored private var fetchedOffset = 0
@@ -551,7 +551,6 @@ public final class LibraryModel {
     let generation = advanceGeneration()
     isLoading = true
     await commitPendingDelete()
-    if let existingDelete = inFlightDeleteTask { await existingDelete.value }
     guard generation == requestGeneration else { return }
     // Search always scopes to the static section library: typing while a
     // collection or Smart Collection is open returns to section scope
@@ -637,14 +636,14 @@ public final class LibraryModel {
     if deliveryError != nil { deliveryError = nil }
     if errorMessage != nil { errorMessage = nil }
     cancelPendingQuery()
-    // Clear any lingering Undo bar synchronously so rapid dismiss + re-summon
-    // never flashes it, while still committing the repository delete first.
-    let pending = takePendingDelete()
-    let existingDelete = inFlightDeleteTask
+    // Synchronously enqueue any pending Undo-window delete onto the serialized
+    // delete chain so rapid dismiss + re-summon never flashes UndoDeleteBar,
+    // never drops the delete if superseded, and never races a WAL prefetch read.
+    let pendingDeleteTask = enqueuePendingDeleteCommit(restoreOnFailure: false)
     // Start the SQLite read immediately off the MainActor only when no pending
     // or in-flight delete must commit first (prevents WAL read-before-write).
     let prefetched: Task<[ClipSummary], Error>?
-    if pending == nil && existingDelete == nil {
+    if pendingDeleteTask == nil {
       let repo = repository
       let pageSize = Self.pageSize
       let historyQuery = SearchQuery(text: [], filters: LibrarySection.history.baseFilters)
@@ -661,17 +660,9 @@ public final class LibraryModel {
         prefetched?.cancel()
         return
       }
-      if let existingDelete {
-        await existingDelete.value
-        guard generation == requestGeneration else { return }
-      }
       var deleteFailed = false
-      if let pending {
-        do {
-          try await repository.delete(id: pending.clip.id, at: now())
-        } catch {
-          deleteFailed = true
-        }
+      if pendingDeleteTask != nil {
+        deleteFailed = await drainInFlightDeletes()
         guard generation == requestGeneration else { return }
       }
       let committed = await refresh(selectFirst: true, prefetched: prefetched)
@@ -889,26 +880,55 @@ public final class LibraryModel {
   }
 
   public func commitPendingDelete() async {
-    guard let pending = takePendingDelete() else { return }
+    _ = enqueuePendingDeleteCommit(restoreOnFailure: true)
+    _ = await drainInFlightDeletes()
+  }
+
+  /// Awaits every chained in-flight delete and clears `inFlightDeleteTask`
+  /// synchronously on completion so callers never spin waiting for a separate
+  /// cleanup task.
+  private func drainInFlightDeletes() async -> Bool {
+    var anyFailed = false
+    while let active = inFlightDeleteTask {
+      if await active.value { anyFailed = true }
+      if inFlightDeleteTask == active { inFlightDeleteTask = nil }
+    }
+    return anyFailed
+  }
+
+  /// Synchronously detaches `pendingDelete` and chains its repository write
+  /// onto `inFlightDeleteTask`, returning the active chain (`true` if any
+  /// chained delete failed). Guarantees deletes are never dropped or orphaned
+  /// when overlapped by rapid dismiss, re-summon, or scope changes.
+  @discardableResult
+  private func enqueuePendingDeleteCommit(restoreOnFailure: Bool) -> Task<Bool, Never>? {
+    guard let pending = takePendingDelete() else { return inFlightDeleteTask }
+    let previous = inFlightDeleteTask
     let startGeneration = requestGeneration
     let task = Task {
+      let previousFailed = await previous?.value ?? false
       do {
         try await repository.delete(id: pending.clip.id, at: now())
-        if requestGeneration == startGeneration { errorMessage = nil }
+        if restoreOnFailure, requestGeneration == startGeneration { errorMessage = nil }
+        return previousFailed
       } catch {
         // Restore the clip into the list only if the user is still on the same
-        // listing; a fresh summon or scope switch will reload it from SQLite.
-        if requestGeneration == startGeneration {
+        // listing; a fresh summon or scope switch reloads from SQLite.
+        if restoreOnFailure, requestGeneration == startGeneration {
           if !items.contains(where: { $0.id == pending.clip.id }) {
             items.insert(pending.clip, at: min(pending.index, items.count))
           }
           errorMessage = "Unable to delete the clip"
         }
+        return true
       }
     }
     inFlightDeleteTask = task
-    await task.value
-    if inFlightDeleteTask == task { inFlightDeleteTask = nil }
+    Task {
+      _ = await task.value
+      if inFlightDeleteTask == task { inFlightDeleteTask = nil }
+    }
+    return task
   }
 
   /// Cancels the Undo timer and returns the pending clip ID so shutdown can
