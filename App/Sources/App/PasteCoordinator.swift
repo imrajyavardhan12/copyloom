@@ -94,10 +94,10 @@ final class PasteCoordinator: ClipDelivering {
     }
 
     // A nonactivating panel leaves the target app frontmost while borrowing
-    // key-window status; give AppKit a short focus-settling window after
-    // hiding (shorter when the app never lost frontmost status), then verify
-    // the frontmost PID did not change (T5).
-    try? await Task.sleep(for: .milliseconds(wasAlreadyFrontmost ? 70 : 120))
+    // key-window status; give AppKit a conservative focus-settling window
+    // after hiding before posting Command-V, then verify the frontmost PID
+    // did not change (T5).
+    try? await Task.sleep(for: .milliseconds(120))
     guard
       NSWorkspace.shared.frontmostApplication?.processIdentifier
         == targetApplication.processIdentifier

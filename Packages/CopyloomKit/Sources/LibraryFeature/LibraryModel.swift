@@ -624,6 +624,7 @@ public final class LibraryModel {
     activeSmartQueryID = nil
     // A load still running from the last session is now stale.
     requestGeneration &+= 1
+    let generation = requestGeneration
     if canReuseVisibleHistory {
       selectedID = acceptsDelivery ? items.first?.id : nil
     } else {
@@ -640,12 +641,21 @@ public final class LibraryModel {
     cancelPendingQuery()
     // Clear any lingering Undo bar synchronously so rapid dismiss + re-summon
     // never flashes it, while still committing the repository delete first.
-    let pendingID = consumePendingDeleteForShutdown()
+    let pending = takePendingDelete()
     return Task {
-      if let pendingID {
-        try? await repository.delete(id: pendingID, at: now())
+      var deleteFailed = false
+      if let pending {
+        do {
+          try await repository.delete(id: pending.clip.id, at: now())
+        } catch {
+          deleteFailed = true
+        }
+        guard generation == requestGeneration else { return }
       }
       await refresh(selectFirst: true)
+      if deleteFailed, !isLoading, errorMessage == nil {
+        errorMessage = "Unable to delete the clip"
+      }
     }
   }
 
@@ -849,11 +859,7 @@ public final class LibraryModel {
   }
 
   public func undoPendingDelete() {
-    pendingDeleteTask?.cancel()
-    pendingDeleteTask = nil
-    pendingDeleteGeneration &+= 1
-    guard let pending = pendingDelete else { return }
-    pendingDelete = nil
+    guard let pending = takePendingDelete() else { return }
     if !items.contains(where: { $0.id == pending.clip.id }) {
       items.insert(pending.clip, at: min(pending.index, items.count))
     }
@@ -861,11 +867,7 @@ public final class LibraryModel {
   }
 
   public func commitPendingDelete() async {
-    pendingDeleteTask?.cancel()
-    pendingDeleteTask = nil
-    pendingDeleteGeneration &+= 1
-    guard let pending = pendingDelete else { return }
-    pendingDelete = nil
+    guard let pending = takePendingDelete() else { return }
     do {
       try await repository.delete(id: pending.clip.id, at: now())
       errorMessage = nil
@@ -881,12 +883,16 @@ public final class LibraryModel {
   /// Cancels the Undo timer and returns the pending clip ID so shutdown can
   /// commit it synchronously before closing SQLite.
   public func consumePendingDeleteForShutdown() -> UUID? {
+    takePendingDelete()?.clip.id
+  }
+
+  private func takePendingDelete() -> PendingDelete? {
     pendingDeleteTask?.cancel()
     pendingDeleteTask = nil
     pendingDeleteGeneration &+= 1
-    let id = pendingDelete?.clip.id
+    let pending = pendingDelete
     pendingDelete = nil
-    return id
+    return pending
   }
 
   private func removeItemFromList(id: UUID) {

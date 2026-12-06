@@ -394,21 +394,27 @@ struct GRDBClipRepository: ClipRepository, Sendable {
 
   func delete(id: UUID, at date: Date) async throws {
     try await pool.write { database in
-      let rowID = try Self.clipRowID(id: id, database: database)
-      try database.execute(
-        sql: "UPDATE clips SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
-        arguments: [date.millisecondsSince1970, rowID]
-      )
-      try database.execute(
-        sql: "DELETE FROM search_documents WHERE clip_id = ?",
-        arguments: [rowID]
-      )
-      // Shed queue state with the clip: re-captures re-enqueue on save.
-      try database.execute(
-        sql: "DELETE FROM image_ocr_jobs WHERE clip_id = ?",
-        arguments: [rowID]
-      )
+      try Self.softDelete(id: id, at: date, in: database)
     }
+  }
+
+  /// Shared soft-delete transaction used by both the async repository and
+  /// synchronous termination flushes so delete semantics cannot drift.
+  static func softDelete(id: UUID, at date: Date, in database: Database) throws {
+    let rowID = try clipRowID(id: id, database: database)
+    try database.execute(
+      sql: "UPDATE clips SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+      arguments: [date.millisecondsSince1970, rowID]
+    )
+    try database.execute(
+      sql: "DELETE FROM search_documents WHERE clip_id = ?",
+      arguments: [rowID]
+    )
+    // Shed queue state with the clip: re-captures re-enqueue on save.
+    try database.execute(
+      sql: "DELETE FROM image_ocr_jobs WHERE clip_id = ?",
+      arguments: [rowID]
+    )
   }
 
   @discardableResult
