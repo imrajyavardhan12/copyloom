@@ -32,6 +32,9 @@
 		A200000000000000000000FF /* PasteQueueDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A300000000000000000000FF /* PasteQueueDelivery.swift */; };
 		A20000000000000000000101 /* SystemLoginItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000101 /* SystemLoginItem.swift */; };
 		A20000000000000000000102 /* LoginItemFeature in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000007 /* LoginItemFeature */; };
+		A20000000000000000000103 /* LibraryRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000103 /* LibraryRows.swift */; };
+		A20000000000000000000104 /* LibraryInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000104 /* LibraryInspectorView.swift */; };
+		A20000000000000000000105 /* LibrarySheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000105 /* LibrarySheets.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,6 +58,9 @@
 		A30000000000000000000100 /* GlassSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassSurface.swift; sourceTree = "<group>"; };
 		A300000000000000000000FF /* PasteQueueDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteQueueDelivery.swift; sourceTree = "<group>"; };
 		A30000000000000000000101 /* SystemLoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemLoginItem.swift; sourceTree = "<group>"; };
+		A30000000000000000000103 /* LibraryRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryRows.swift; sourceTree = "<group>"; };
+		A30000000000000000000104 /* LibraryInspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryInspectorView.swift; sourceTree = "<group>"; };
+		A30000000000000000000105 /* LibrarySheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySheets.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -102,6 +108,9 @@
 				A30000000000000000000008 /* GlobalHotKey.swift */,
 				A30000000000000000000009 /* PasteCoordinator.swift */,
 				A3000000000000000000000B /* LibraryView.swift */,
+				A30000000000000000000103 /* LibraryRows.swift */,
+				A30000000000000000000104 /* LibraryInspectorView.swift */,
+				A30000000000000000000105 /* LibrarySheets.swift */,
 				A3000000000000000000000C /* ClipThumbnail.swift */,
 				A3000000000000000000000D /* LibraryWindowController.swift */,
 				A300000000000000000000FA /* PreviewMode.swift */,
@@ -219,6 +228,9 @@
 				A20000000000000000000009 /* GlobalHotKey.swift in Sources */,
 				A2000000000000000000000B /* PasteCoordinator.swift in Sources */,
 				A2000000000000000000000E /* LibraryView.swift in Sources */,
+				A20000000000000000000103 /* LibraryRows.swift in Sources */,
+				A20000000000000000000104 /* LibraryInspectorView.swift in Sources */,
+				A20000000000000000000105 /* LibrarySheets.swift in Sources */,
 				A2000000000000000000000F /* ClipThumbnail.swift in Sources */,
 				A20000000000000000000010 /* LibraryWindowController.swift in Sources */,
 				A200000000000000000000FA /* PreviewMode.swift in Sources */,

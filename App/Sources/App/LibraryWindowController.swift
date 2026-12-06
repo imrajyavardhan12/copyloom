@@ -16,6 +16,7 @@ import os
 @MainActor
 final class LibraryWindowController: NSObject, NSWindowDelegate {
   private let model: LibraryModel
+  private let bridge = LibraryWindowBridge()
   private let pasteQueue: PasteQueueModel?
   private let onToggleCollectMode: (@MainActor () -> Void)?
   private var window: NSWindow?
@@ -148,6 +149,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     if let field = searchField(in: window), !field.stringValue.isEmpty {
       field.stringValue = ""
     }
+    if !bridge.searchQuery.isEmpty { bridge.searchQuery = "" }
     positionOnActiveScreen(window)
     show()
     let tShow = CFAbsoluteTimeGetCurrent()
@@ -262,8 +264,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     panel.delegate = self
     panel.title = "Copyloom Library"
     panel.contentView = NSHostingView(
-      rootView: LibraryView(model: model, onToggleCollectMode: onToggleCollectMode)
-        .environment(pasteQueue))
+      rootView: LibraryView(
+        model: model, bridge: bridge, onToggleCollectMode: onToggleCollectMode
+      )
+      .environment(pasteQueue))
     panel.minSize = NSSize(width: 880, height: 520)
     panel.center()
     panel.setFrameAutosaveName("CopyloomLibrary")
@@ -273,7 +277,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     return panel
   }
 
-  // MARK: - Browsing keys (ADR 0009 trial)
+  // MARK: - Browsing keys
 
   /// The toolbar search field's editor, when it has focus.
   private func searchEditor(in window: NSWindow) -> NSTextView? {
@@ -300,8 +304,8 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     if let field = searchField(in: window) { window.makeFirstResponder(field) }
   }
 
-  /// Quick Paste's keys, while browsing only. Sheets are their own windows;
-  /// other editors, and the search field while composing (marked text),
+  /// Keyboard shortcuts while browsing the Library panel. Sheets are their own
+  /// windows; other editors, and the search field while composing (marked text),
   /// keep every key.
   private func handleKeyEvent(_ event: NSEvent) -> Bool {
     guard let window, window.attachedSheet == nil, !isEditing(in: window) else { return false }
@@ -346,7 +350,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     case kVK_ANSI_K where modifiers == .command:
       guard !model.isLoading else { return true }
       if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
-        NotificationCenter.default.post(name: .openTransformPalette, object: nil)
+        bridge.requestTransformPalette()
       }
       return true
     case kVK_Tab
@@ -360,7 +364,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       field.stringValue = completed
       search?.setSelectedRange(NSRange(location: completed.utf16.count, length: 0))
       model.updateQuery(completed)
-      NotificationCenter.default.post(name: .applySearchQuery, object: completed)
+      bridge.searchQuery = completed
       return true
     case kVK_ANSI_F where modifiers == [.command, .shift]:
       guard !model.isLoading else { return true }
@@ -398,7 +402,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       if let field = searchField(in: window), !field.stringValue.isEmpty {
         field.stringValue = ""
         model.updateQuery("")
-        NotificationCenter.default.post(name: .applySearchQuery, object: "")
+        bridge.searchQuery = ""
         return true
       }
       dismiss()
