@@ -270,6 +270,8 @@ public final class LibraryModel {
   @ObservationIgnored private var importTask: Task<LibraryImportSummary, Error>?
   @ObservationIgnored private var pendingImport: URL?
   @ObservationIgnored private var pendingDeleteTask: Task<Void, Never>?
+  @ObservationIgnored private var inFlightDeleteTask: Task<Void, Never>?
+  @ObservationIgnored private var activePrefetchTask: Task<[ClipSummary], Error>?
   @ObservationIgnored private var pendingDeleteGeneration = 0
   @ObservationIgnored private var fetchedOffset = 0
   /// True only when `items` holds a settled, unfiltered `.history` listing.
@@ -534,18 +536,22 @@ public final class LibraryModel {
   }
 
   public func refresh() async {
-    await refresh(selectFirst: false)
+    _ = await refresh(selectFirst: false)
   }
 
-  private func refresh(selectFirst: Bool) async {
-    await runQuery(text: [], filters: section.baseFilters, selectFirst: selectFirst)
+  @discardableResult
+  private func refresh(selectFirst: Bool, prefetched: Task<[ClipSummary], Error>? = nil) async
+    -> Bool
+  {
+    await runQuery(
+      text: [], filters: section.baseFilters, selectFirst: selectFirst, prefetched: prefetched)
   }
 
   public func search(_ input: String) async {
-    requestGeneration &+= 1
-    let generation = requestGeneration
+    let generation = advanceGeneration()
     isLoading = true
     await commitPendingDelete()
+    if let existingDelete = inFlightDeleteTask { await existingDelete.value }
     guard generation == requestGeneration else { return }
     // Search always scopes to the static section library: typing while a
     // collection or Smart Collection is open returns to section scope
@@ -569,17 +575,9 @@ public final class LibraryModel {
         highlightTerms: parser.highlightTerms(from: input)
       )
     } catch {
-      requestGeneration &+= 1
-      items = []
-      selectedID = nil
-      hasMoreItems = false
-      isShowingUnfilteredHistory = false
-      isShowingSearchResults = false
-      settledHighlightTerms = []
-      activePageLoader = nil
-      fetchedOffset = 0
+      _ = advanceGeneration()
+      clearListing(error: "Invalid search query")
       finishLoading()
-      errorMessage = "Invalid search query"
     }
   }
 
@@ -623,8 +621,7 @@ public final class LibraryModel {
     activeCollectionID = nil
     activeSmartQueryID = nil
     // A load still running from the last session is now stale.
-    requestGeneration &+= 1
-    let generation = requestGeneration
+    let generation = advanceGeneration()
     if canReuseVisibleHistory {
       let topID = acceptsDelivery ? items.first?.id : nil
       if selectedID != topID { selectedID = topID }
@@ -643,21 +640,30 @@ public final class LibraryModel {
     // Clear any lingering Undo bar synchronously so rapid dismiss + re-summon
     // never flashes it, while still committing the repository delete first.
     let pending = takePendingDelete()
-    // Start the SQLite read immediately off the MainActor when no pending
-    // delete must commit first, so it overlaps with AppKit's window show pass.
-    let repo = repository
-    let pageSize = Self.pageSize
-    let historyQuery = SearchQuery(text: [], filters: LibrarySection.history.baseFilters)
-    let prefetched: Task<[ClipSummary], Error>? =
-      pending == nil
-      ? Task.detached(priority: .userInitiated) {
+    let existingDelete = inFlightDeleteTask
+    // Start the SQLite read immediately off the MainActor only when no pending
+    // or in-flight delete must commit first (prevents WAL read-before-write).
+    let prefetched: Task<[ClipSummary], Error>?
+    if pending == nil && existingDelete == nil {
+      let repo = repository
+      let pageSize = Self.pageSize
+      let historyQuery = SearchQuery(text: [], filters: LibrarySection.history.baseFilters)
+      let task = Task.detached(priority: .userInitiated) {
         try await repo.search(historyQuery, limit: pageSize, offset: 0)
       }
-      : nil
+      activePrefetchTask = task
+      prefetched = task
+    } else {
+      prefetched = nil
+    }
     return Task {
       guard generation == requestGeneration else {
         prefetched?.cancel()
         return
+      }
+      if let existingDelete {
+        await existingDelete.value
+        guard generation == requestGeneration else { return }
       }
       var deleteFailed = false
       if let pending {
@@ -668,23 +674,8 @@ public final class LibraryModel {
         }
         guard generation == requestGeneration else { return }
       }
-      if let prefetched {
-        let loader: @MainActor (Int) async throws -> [ClipSummary] = { [repository] offset in
-          try await repository.search(historyQuery, limit: Self.pageSize, offset: offset)
-        }
-        activePageLoader = loader
-        await replaceItems(
-          selectFirst: true,
-          isUnfilteredHistory: true,
-          isSearch: false,
-          highlightTerms: []
-        ) {
-          try await prefetched.value
-        }
-      } else {
-        await refresh(selectFirst: true)
-      }
-      if deleteFailed, !isLoading, errorMessage == nil {
+      let committed = await refresh(selectFirst: true, prefetched: prefetched)
+      if deleteFailed, committed, errorMessage == nil {
         errorMessage = "Unable to delete the clip"
       }
     }
@@ -899,16 +890,25 @@ public final class LibraryModel {
 
   public func commitPendingDelete() async {
     guard let pending = takePendingDelete() else { return }
-    do {
-      try await repository.delete(id: pending.clip.id, at: now())
-      errorMessage = nil
-    } catch {
-      // Restore the clip into the list if the repository refused the delete.
-      if !items.contains(where: { $0.id == pending.clip.id }) {
-        items.insert(pending.clip, at: min(pending.index, items.count))
+    let startGeneration = requestGeneration
+    let task = Task {
+      do {
+        try await repository.delete(id: pending.clip.id, at: now())
+        if requestGeneration == startGeneration { errorMessage = nil }
+      } catch {
+        // Restore the clip into the list only if the user is still on the same
+        // listing; a fresh summon or scope switch will reload it from SQLite.
+        if requestGeneration == startGeneration {
+          if !items.contains(where: { $0.id == pending.clip.id }) {
+            items.insert(pending.clip, at: min(pending.index, items.count))
+          }
+          errorMessage = "Unable to delete the clip"
+        }
       }
-      errorMessage = "Unable to delete the clip"
     }
+    inFlightDeleteTask = task
+    await task.value
+    if inFlightDeleteTask == task { inFlightDeleteTask = nil }
   }
 
   /// Cancels the Undo timer and returns the pending clip ID so shutdown can
@@ -1278,17 +1278,9 @@ public final class LibraryModel {
       return
     }
     guard saved.queryVersion == SavedQuery.currentVersion else {
-      requestGeneration &+= 1
-      items = []
-      selectedID = nil
-      hasMoreItems = false
-      isShowingUnfilteredHistory = false
-      isShowingSearchResults = false
-      settledHighlightTerms = []
-      activePageLoader = nil
-      fetchedOffset = 0
+      _ = advanceGeneration()
+      clearListing(error: "This saved query needs an update")
       finishLoading()
-      errorMessage = "This saved query needs an update"
       return
     }
     do {
@@ -1298,27 +1290,42 @@ public final class LibraryModel {
       )
       await runQuery(text: query.text, filters: query.filters)
     } catch {
-      requestGeneration &+= 1
-      items = []
-      selectedID = nil
-      hasMoreItems = false
-      isShowingUnfilteredHistory = false
-      isShowingSearchResults = false
-      settledHighlightTerms = []
-      activePageLoader = nil
-      fetchedOffset = 0
+      _ = advanceGeneration()
+      clearListing(error: "This saved query no longer parses")
       finishLoading()
-      errorMessage = "This saved query no longer parses"
     }
   }
 
+  private func clearListing(error: String) {
+    items = []
+    selectedID = nil
+    hasMoreItems = false
+    isShowingUnfilteredHistory = false
+    isShowingSearchResults = false
+    settledHighlightTerms = []
+    activePageLoader = nil
+    fetchedOffset = 0
+    errorMessage = error
+  }
+
+  private func advanceGeneration(preserving prefetch: Task<[ClipSummary], Error>? = nil) -> Int {
+    if activePrefetchTask != prefetch {
+      activePrefetchTask?.cancel()
+      activePrefetchTask = prefetch
+    }
+    requestGeneration &+= 1
+    return requestGeneration
+  }
+
+  @discardableResult
   private func runQuery(
     text: [SearchTextClause],
     filters: [SearchFilter],
     selectFirst: Bool = false,
     isSearch: Bool = false,
-    highlightTerms: [String] = []
-  ) async {
+    highlightTerms: [String] = [],
+    prefetched: Task<[ClipSummary], Error>? = nil
+  ) async -> Bool {
     let query = SearchQuery(text: text, filters: filters)
     let loader: @MainActor (Int) async throws -> [ClipSummary] = { [repository] offset in
       try await repository.search(query, limit: Self.pageSize, offset: offset)
@@ -1326,30 +1333,36 @@ public final class LibraryModel {
     activePageLoader = loader
     let unfilteredHistory =
       !isSearch && section == .history && activeCollectionID == nil && activeSmartQueryID == nil
-    await replaceItems(
+    return await replaceItems(
       selectFirst: selectFirst,
       isUnfilteredHistory: unfilteredHistory,
       isSearch: isSearch,
-      highlightTerms: highlightTerms
+      highlightTerms: highlightTerms,
+      preservingPrefetch: prefetched
     ) {
-      try await loader(0)
+      if let prefetched {
+        return try await prefetched.value
+      }
+      return try await loader(0)
     }
   }
 
+  @discardableResult
   private func replaceItems(
     selectFirst: Bool = false,
     isUnfilteredHistory: Bool,
     isSearch: Bool,
     highlightTerms: [String],
+    preservingPrefetch: Task<[ClipSummary], Error>? = nil,
     _ operation: () async throws -> [ClipSummary]
-  ) async {
-    requestGeneration &+= 1
-    let generation = requestGeneration
+  ) async -> Bool {
+    let generation = advanceGeneration(preserving: preservingPrefetch)
     isLoading = true
     errorMessage = nil
     do {
       let rawItems = try await operation()
-      guard generation == requestGeneration else { return }
+      guard generation == requestGeneration else { return false }
+      if activePrefetchTask == preservingPrefetch { activePrefetchTask = nil }
       let excludedID = pendingDelete?.clip.id
       let newItems = excludedID.map { id in rawItems.filter { $0.id != id } } ?? rawItems
       if items != newItems { items = newItems }
@@ -1370,19 +1383,13 @@ public final class LibraryModel {
         if acceptsDelivery, self.selectedID == nil { self.selectedID = newItems.first?.id }
       }
     } catch {
-      guard generation == requestGeneration else { return }
-      items = []
-      selectedID = nil
-      hasMoreItems = false
-      isShowingUnfilteredHistory = false
-      isShowingSearchResults = false
-      settledHighlightTerms = []
-      activePageLoader = nil
-      fetchedOffset = 0
-      errorMessage = "Unable to load local history"
+      guard generation == requestGeneration else { return false }
+      if activePrefetchTask == preservingPrefetch { activePrefetchTask = nil }
+      clearListing(error: "Unable to load local history")
     }
-    guard generation == requestGeneration else { return }
+    guard generation == requestGeneration else { return false }
     finishLoading()
+    return true
   }
 }
 

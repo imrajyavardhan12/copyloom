@@ -149,13 +149,14 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     if let field = searchField(in: window), !field.stringValue.isEmpty {
       field.stringValue = ""
     }
+    bridge.acknowledgedSearchClearRevision = model.searchClearRevision
     if !bridge.searchQuery.isEmpty { bridge.searchQuery = "" }
     positionOnActiveScreen(window)
     show()
     let tShow = CFAbsoluteTimeGetCurrent()
     focusSearch(in: window)
     let tFocus = CFAbsoluteTimeGetCurrent()
-    Task { @MainActor in
+    Task {
       let tTaskStart = CFAbsoluteTimeGetCurrent()
       await load.value
       let tReady = CFAbsoluteTimeGetCurrent()

@@ -2,6 +2,7 @@ import AppKit
 import ClipDomain
 import ClipTransforms
 import LibraryFeature
+import Observation
 import SwiftUI
 
 /// Presentation pieces shared by Quick Paste and the Library, so a clip looks
@@ -20,30 +21,27 @@ extension ClipKind {
   }
 }
 
-/// Shared 60-second clock for relative clip ages. Replaces per-row
-/// `TimelineView`s so unhiding the panel wakes zero timers and only `ClipAgeText`
-/// leaves re-render once per minute while visible.
+/// Shared 60-second clock for relative clip ages. Driven by a single SwiftUI
+/// `.task(id:)` while the panel is visible, replacing 60 per-row `TimelineView`s.
 @MainActor
 @Observable
 final class MinuteClock {
   private(set) var now = Date()
-  @ObservationIgnored private var task: Task<Void, Never>?
 
-  func setActive(_ active: Bool) {
-    if active {
-      let current = Date()
-      if current.timeIntervalSince(now) >= 15 { now = current }
-      guard task == nil else { return }
-      task = Task { [weak self] in
-        while !Task.isCancelled {
-          try? await Task.sleep(for: .seconds(60))
-          guard !Task.isCancelled, let self else { return }
-          self.now = Date()
-        }
-      }
+  func run() async {
+    let current = Date()
+    let elapsed = abs(current.timeIntervalSince(now))
+    let firstDelay: Double
+    if elapsed >= 15 {
+      now = current
+      firstDelay = 60
     } else {
-      task?.cancel()
-      task = nil
+      firstDelay = max(1, 60 - elapsed)
+    }
+    try? await Task.sleep(for: .seconds(firstDelay), tolerance: .seconds(5))
+    while !Task.isCancelled {
+      now = Date()
+      try? await Task.sleep(for: .seconds(60), tolerance: .seconds(5))
     }
   }
 }

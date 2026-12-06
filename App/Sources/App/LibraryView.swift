@@ -1,6 +1,7 @@
 import AppKit
 import ClipDomain
 import LibraryFeature
+import Observation
 import QuickPasteFeature
 import SwiftUI
 import UniformTypeIdentifiers
@@ -12,6 +13,7 @@ import os
 @Observable
 final class LibraryWindowBridge {
   var searchQuery = ""
+  var acknowledgedSearchClearRevision = 0
   var transformPaletteRequestCount = 0
 
   func requestTransformPalette() {
@@ -20,10 +22,11 @@ final class LibraryWindowBridge {
 }
 
 struct LibraryView: View {
-  @Bindable var model: LibraryModel
-  @State private var bridge: LibraryWindowBridge
-  var onToggleCollectMode: (() -> Void)? = nil
+  let model: LibraryModel
+  private let externalBridge: LibraryWindowBridge?
+  var onToggleCollectMode: (@MainActor () -> Void)? = nil
   @Environment(PasteQueueModel.self) private var pasteQueue: PasteQueueModel?
+  @State private var fallbackBridge = LibraryWindowBridge()
   @State private var minuteClock = MinuteClock()
   @State private var sheet: LibrarySheet?
   @State private var sheetName = ""
@@ -32,14 +35,19 @@ struct LibraryView: View {
   init(
     model: LibraryModel,
     bridge: LibraryWindowBridge? = nil,
-    onToggleCollectMode: (() -> Void)? = nil
+    onToggleCollectMode: (@MainActor () -> Void)? = nil
   ) {
     self.model = model
-    self._bridge = State(initialValue: bridge ?? LibraryWindowBridge())
+    self.externalBridge = bridge
     self.onToggleCollectMode = onToggleCollectMode
   }
 
+  private var bridge: LibraryWindowBridge {
+    externalBridge ?? fallbackBridge
+  }
+
   var body: some View {
+    @Bindable var bindableBridge = bridge
     NavigationSplitView {
       List(selection: targetSelection) {
         Section("Library") {
@@ -87,7 +95,7 @@ struct LibraryView: View {
     } content: {
       VStack(spacing: 0) {
         contentList
-        FilterSuggestionBar(query: $bridge.searchQuery)
+        FilterSuggestionBar(query: $bindableBridge.searchQuery)
         if model.pendingDelete != nil {
           UndoDeleteBar(model: model)
         }
@@ -145,7 +153,7 @@ struct LibraryView: View {
     }
     // Search lives in the toolbar: on macOS 26 the toolbar's scroll-edge blur covers a custom
     // header at the top of the column and leaves the field a smudge.
-    .searchable(text: $bridge.searchQuery, placement: .toolbar, prompt: "Search clips")
+    .searchable(text: $bindableBridge.searchQuery, placement: .toolbar, prompt: "Search clips")
     .onChange(of: bridge.transformPaletteRequestCount) {
       if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
         sheet = .transformPalette
@@ -155,18 +163,25 @@ struct LibraryView: View {
       sheetView(kind)
     }
     .task {
-      await model.refresh()
+      if !model.isLoading && model.items.isEmpty {
+        await model.refresh()
+      }
       await model.refreshCollections()
     }
-    // A fresh summon starts from an empty search; the model has already reset
-    // its query, so this clears the field only.
-    .onChange(of: model.searchClearRevision) { bridge.searchQuery = "" }
+    // Model-initiated scope changes (section/collection switches) clear the
+    // search field; summons acknowledge the revision synchronously so early
+    // typing is never wiped by a delayed `.onChange` pass.
+    .onChange(of: model.searchClearRevision) { _, revision in
+      guard revision != bridge.acknowledgedSearchClearRevision else { return }
+      bridge.acknowledgedSearchClearRevision = revision
+      bridge.searchQuery = ""
+    }
     // The model debounces, so a Return can wait for the text typed so far.
     .onChange(of: bridge.searchQuery) { _, newValue in model.updateQuery(newValue) }
-    .onChange(of: model.isInspectorPresented, initial: true) { _, presented in
-      minuteClock.setActive(presented)
+    .task(id: model.isInspectorPresented) {
+      guard model.isInspectorPresented else { return }
+      await minuteClock.run()
     }
-    .onDisappear { minuteClock.setActive(false) }
   }
 
   private var targetSelection: Binding<LibraryTarget?> {
