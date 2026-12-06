@@ -626,7 +626,8 @@ public final class LibraryModel {
     requestGeneration &+= 1
     let generation = requestGeneration
     if canReuseVisibleHistory {
-      selectedID = acceptsDelivery ? items.first?.id : nil
+      let topID = acceptsDelivery ? items.first?.id : nil
+      if selectedID != topID { selectedID = topID }
     } else {
       items = []
       selectedID = nil
@@ -636,13 +637,28 @@ public final class LibraryModel {
       settledHighlightTerms = []
     }
     isLoading = true
-    deliveryError = nil
-    errorMessage = nil
+    if deliveryError != nil { deliveryError = nil }
+    if errorMessage != nil { errorMessage = nil }
     cancelPendingQuery()
     // Clear any lingering Undo bar synchronously so rapid dismiss + re-summon
     // never flashes it, while still committing the repository delete first.
     let pending = takePendingDelete()
+    // Start the SQLite read immediately off the MainActor when no pending
+    // delete must commit first, so it overlaps with AppKit's window show pass.
+    let repo = repository
+    let pageSize = Self.pageSize
+    let historyQuery = SearchQuery(text: [], filters: LibrarySection.history.baseFilters)
+    let prefetched: Task<[ClipSummary], Error>? =
+      pending == nil
+      ? Task.detached(priority: .userInitiated) {
+        try await repo.search(historyQuery, limit: pageSize, offset: 0)
+      }
+      : nil
     return Task {
+      guard generation == requestGeneration else {
+        prefetched?.cancel()
+        return
+      }
       var deleteFailed = false
       if let pending {
         do {
@@ -652,7 +668,22 @@ public final class LibraryModel {
         }
         guard generation == requestGeneration else { return }
       }
-      await refresh(selectFirst: true)
+      if let prefetched {
+        let loader: @MainActor (Int) async throws -> [ClipSummary] = { [repository] offset in
+          try await repository.search(historyQuery, limit: Self.pageSize, offset: offset)
+        }
+        activePageLoader = loader
+        await replaceItems(
+          selectFirst: true,
+          isUnfilteredHistory: true,
+          isSearch: false,
+          highlightTerms: []
+        ) {
+          try await prefetched.value
+        }
+      } else {
+        await refresh(selectFirst: true)
+      }
       if deleteFailed, !isLoading, errorMessage == nil {
         errorMessage = "Unable to delete the clip"
       }
@@ -1115,9 +1146,11 @@ public final class LibraryModel {
     guard presented != isInspectorPresented else { return }
     isInspectorPresented = presented
     inspectorOCRGeneration &+= 1
-    inspectorObservationRevision &+= 1
-    selectedOCRStatus = nil
-    isOCRStatusUnavailable = false
+    if selectedClip?.kind == .image || selectedOCRStatus != nil || isOCRStatusUnavailable {
+      inspectorObservationRevision &+= 1
+    }
+    if selectedOCRStatus != nil { selectedOCRStatus = nil }
+    if isOCRStatusUnavailable { isOCRStatusUnavailable = false }
   }
 
   /// The view owns this task. Only a visible, selected pending image polls;
@@ -1319,14 +1352,16 @@ public final class LibraryModel {
       guard generation == requestGeneration else { return }
       let excludedID = pendingDelete?.clip.id
       let newItems = excludedID.map { id in rawItems.filter { $0.id != id } } ?? rawItems
-      items = newItems
+      if items != newItems { items = newItems }
       fetchedOffset = rawItems.count
-      hasMoreItems = rawItems.count == Self.pageSize
+      let nextHasMore = rawItems.count == Self.pageSize
+      if hasMoreItems != nextHasMore { hasMoreItems = nextHasMore }
       isShowingUnfilteredHistory = isUnfilteredHistory && !newItems.isEmpty
-      isShowingSearchResults = isSearch
-      settledHighlightTerms = highlightTerms
+      if isShowingSearchResults != isSearch { isShowingSearchResults = isSearch }
+      if settledHighlightTerms != highlightTerms { settledHighlightTerms = highlightTerms }
       if selectFirst {
-        self.selectedID = acceptsDelivery ? newItems.first?.id : nil
+        let nextSelection = acceptsDelivery ? newItems.first?.id : nil
+        if self.selectedID != nextSelection { self.selectedID = nextSelection }
       } else {
         if let selectedID, !newItems.contains(where: { $0.id == selectedID }) {
           self.selectedID = nil

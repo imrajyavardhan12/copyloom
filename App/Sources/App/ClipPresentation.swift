@@ -20,26 +20,53 @@ extension ClipKind {
   }
 }
 
-/// Compact age ("11m") that refreshes once a minute. `Text(date, style:
-/// .relative)` re-rendered every row every second and printed "11 min, 9
-/// secs", which wraps in narrow rows.
+/// Shared 60-second clock for relative clip ages. Replaces per-row
+/// `TimelineView`s so unhiding the panel wakes zero timers and only `ClipAgeText`
+/// leaves re-render once per minute while visible.
+@MainActor
+@Observable
+final class MinuteClock {
+  private(set) var now = Date()
+  @ObservationIgnored private var task: Task<Void, Never>?
+
+  func setActive(_ active: Bool) {
+    if active {
+      let current = Date()
+      if current.timeIntervalSince(now) >= 15 { now = current }
+      guard task == nil else { return }
+      task = Task { [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(60))
+          guard !Task.isCancelled, let self else { return }
+          self.now = Date()
+        }
+      }
+    } else {
+      task?.cancel()
+      task = nil
+    }
+  }
+}
+
+/// Compact age ("11m") backed by a shared `MinuteClock` so list rows stay
+/// cheap to mount and unhide while timestamps still advance once a minute.
 struct ClipAgeText: View {
   enum Style { case compact, spoken }
 
   let date: Date
   var style: Style = .compact
+  let clock: MinuteClock
 
   var body: some View {
-    TimelineView(.everyMinute) { context in
-      switch style {
-      case .compact:
-        Text(ClipAge.text(from: date, now: context.date))
-          .help(date.formatted(date: .abbreviated, time: .shortened))
-          .accessibilityLabel(ClipAge.spokenText(from: date, now: context.date))
-      case .spoken:
-        Text(ClipAge.spokenText(from: date, now: context.date))
-          .help(date.formatted(date: .abbreviated, time: .shortened))
-      }
+    let now = clock.now
+    switch style {
+    case .compact:
+      Text(ClipAge.text(from: date, now: now))
+        .help(date.formatted(date: .abbreviated, time: .shortened))
+        .accessibilityLabel(ClipAge.spokenText(from: date, now: now))
+    case .spoken:
+      Text(ClipAge.spokenText(from: date, now: now))
+        .help(date.formatted(date: .abbreviated, time: .shortened))
     }
   }
 }

@@ -13,6 +13,7 @@ struct LibraryView: View {
   var onToggleCollectMode: (() -> Void)? = nil
   @Environment(PasteQueueModel.self) private var pasteQueue: PasteQueueModel?
   @State private var query = ""
+  @State private var minuteClock = MinuteClock()
   @State private var sheet: LibrarySheet?
   @State private var sheetName = ""
   @State private var sheetQuery = ""
@@ -95,7 +96,7 @@ struct LibraryView: View {
             Button("Cancel Export") { model.cancelExport() }
           }
         }
-        if model.isLoading {
+        if model.isLoading && model.items.isEmpty {
           ProgressView()
             .controlSize(.small)
         }
@@ -115,7 +116,8 @@ struct LibraryView: View {
         .pickerStyle(.segmented)
       }
     } detail: {
-      InspectorView(model: model, highlightTerms: model.settledHighlightTerms)
+      InspectorView(
+        model: model, highlightTerms: model.settledHighlightTerms, minuteClock: minuteClock)
     }
     // Search lives in the toolbar: on macOS 26 the toolbar's scroll-edge blur covers a custom
     // header at the top of the column and leaves the field a smudge.
@@ -149,6 +151,10 @@ struct LibraryView: View {
     .onChange(of: model.searchClearRevision) { query = "" }
     // The model debounces, so a Return can wait for the text typed so far.
     .onChange(of: query) { _, newValue in model.updateQuery(newValue) }
+    .onChange(of: model.isInspectorPresented, initial: true) { _, presented in
+      minuteClock.setActive(presented)
+    }
+    .onDisappear { minuteClock.setActive(false) }
   }
 
   private var targetSelection: Binding<LibraryTarget?> {
@@ -336,7 +342,7 @@ struct LibraryView: View {
           ForEach(model.items) { clip in
             LibraryCard(
               model: model, clip: clip, isSelected: model.selectedID == clip.id,
-              highlightTerms: terms
+              highlightTerms: terms, minuteClock: minuteClock
             )
             .onTapGesture { model.select(id: clip.id) }
             .contextMenu {
@@ -356,7 +362,8 @@ struct LibraryView: View {
             clip: clip,
             isSelected: model.selectedID == clip.id,
             highlightTerms: terms,
-            shortcutIndex: index < 9 && model.acceptsDelivery ? index + 1 : nil
+            shortcutIndex: index < 9 && model.acceptsDelivery ? index + 1 : nil,
+            minuteClock: minuteClock
           )
           .listRowSeparator(.hidden)
           .contextMenu {
@@ -701,6 +708,7 @@ private struct LibraryRow: View {
   let isSelected: Bool
   let highlightTerms: [String]
   let shortcutIndex: Int?
+  let minuteClock: MinuteClock
 
   var body: some View {
     HStack(spacing: 10) {
@@ -717,7 +725,7 @@ private struct LibraryRow: View {
         .lineLimit(2)
         HStack(spacing: 5) {
           SourceAppLabel(source: clip.source, trailingSeparator: true)
-          ClipAgeText(date: clip.lastSeenAt)
+          ClipAgeText(date: clip.lastSeenAt, clock: minuteClock)
         }
         .font(.system(size: 11.5))
         .foregroundStyle(.secondary)
@@ -755,6 +763,7 @@ private struct LibraryCard: View {
   let clip: ClipSummary
   let isSelected: Bool
   let highlightTerms: [String]
+  let minuteClock: MinuteClock
 
   /// One content height for every kind, so grid rows stay aligned.
   private static let contentHeight: CGFloat = 110
@@ -789,7 +798,7 @@ private struct LibraryCard: View {
       }
       HStack(spacing: 5) {
         SourceAppLabel(source: clip.source, iconSize: 12, trailingSeparator: true)
-        ClipAgeText(date: clip.lastSeenAt)
+        ClipAgeText(date: clip.lastSeenAt, clock: minuteClock)
         Spacer()
         if clip.isFavorite {
           Image(systemName: "star.fill").font(.system(size: 10))
@@ -830,6 +839,7 @@ private struct InspectorView: View {
   @Environment(PasteQueueModel.self) private var pasteQueue: PasteQueueModel?
   let model: LibraryModel
   let highlightTerms: [String]
+  let minuteClock: MinuteClock
   @State private var copyError = false
   /// Identity of the clip whose async inspector state below is populated.
   /// Gating reads on `loadedClipID == clip.id` prevents flashing a prior clip's
@@ -998,7 +1008,7 @@ private struct InspectorView: View {
           .font(.system(size: 17, weight: .semibold))
         HStack(spacing: 5) {
           SourceAppLabel(source: clip.source, iconSize: 14, trailingSeparator: true)
-          ClipAgeText(date: clip.lastSeenAt, style: .spoken)
+          ClipAgeText(date: clip.lastSeenAt, style: .spoken, clock: minuteClock)
         }
         .font(.system(size: 12.5))
         .foregroundStyle(.secondary)

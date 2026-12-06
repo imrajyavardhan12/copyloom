@@ -69,7 +69,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
   }
 
   func updatePasteAvailability(canPaste: Bool) {
-    model.pasteTargetName = canPaste ? target?.localizedName : nil
+    let nextPasteTargetName = canPaste ? target?.localizedName : nil
+    if model.pasteTargetName != nextPasteTargetName {
+      model.pasteTargetName = nextPasteTargetName
+    }
   }
 
   @discardableResult
@@ -126,7 +129,10 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     } else if !wasVisible {
       target = nil
     }
-    model.pasteTargetName = canPaste ? target?.localizedName : nil
+    let nextPasteTargetName = canPaste ? target?.localizedName : nil
+    if model.pasteTargetName != nextPasteTargetName {
+      model.pasteTargetName = nextPasteTargetName
+    }
     let window = ensureWindow()
     let editor = window.firstResponder as? NSTextView
     let editInProgress =
@@ -138,17 +144,29 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       return
     }
     let load = model.summon()
+    let tSummon = CFAbsoluteTimeGetCurrent()
     if let field = searchField(in: window), !field.stringValue.isEmpty {
       field.stringValue = ""
     }
     positionOnActiveScreen(window)
     show()
+    let tShow = CFAbsoluteTimeGetCurrent()
     focusSearch(in: window)
+    let tFocus = CFAbsoluteTimeGetCurrent()
     Task { @MainActor in
+      let tTaskStart = CFAbsoluteTimeGetCurrent()
       await load.value
+      let tReady = CFAbsoluteTimeGetCurrent()
       os_log(
-        "library summon-ready %.2fms count=%d", log: .library, type: .default,
-        (CFAbsoluteTimeGetCurrent() - start) * 1_000, Int32(model.items.count))
+        "library summon-ready %.2fms (model=%.2fms show=%.2fms focus=%.2fms mainBlock=%.2fms load=%.2fms) count=%d",
+        log: .library, type: .default,
+        (tReady - start) * 1_000,
+        (tSummon - start) * 1_000,
+        (tShow - tSummon) * 1_000,
+        (tFocus - tShow) * 1_000,
+        (tTaskStart - tFocus) * 1_000,
+        (tReady - tTaskStart) * 1_000,
+        Int32(model.items.count))
     }
   }
 
