@@ -1,9 +1,9 @@
 # Library as the clipboard surface: trial validation
 
 _Design: [ADR 0009](../decisions/0009-library-as-clipboard-surface-trial.md) (Accepted)_
-_Status: Accepted and cut over to Release on `trial/library-surface` (2026-12-05).
-Live AeroSpace checks (`P1`, `P3`, `P4`, `P6`), `⌘[`/`⌘]` section cycling, and
-`⇧↵` Paste Queue tray passed; `scripts/ci.sh` and Release `xcodebuild` pass._
+_Status: Accepted and cut over to Release (2026-12-05); full live AeroSpace
+gate (`P1`–`P6`), `<80 ms` warm summon, `⌘[`/`⌘]` section cycling, and `⇧↵`
+Paste Queue tray verified on installed signed Release (`ea5669f`)._
 
 ## Automated evidence
 
@@ -258,7 +258,10 @@ Live AeroSpace verification (2026-12-05, signed Debug build `1f0d31a`):
 - **Performance & reliability follow-up (2026-12-06):**
   - Warm clean-History summon keeps rows mounted during refresh, prefetches SQLite off-MainActor in parallel with `orderFrontRegardless()` (`load=0.00ms` after `show`), replaces 60 per-row `TimelineView`s with a single shared `MinuteClock`, and skips warm-summon `NSToolbar` spinner churn.
   - `COPYLOOM_PREVIEW=measure` (Debug, 1,000 synthetic clips, 13 rounds): cold `summon-ready` dropped `572.98 ms → 262.09 ms`, warm `load` wait dropped `118.66 ms → 0.00 ms`, warm typing dropped `209.0 ms → 164.2 ms`.
-  - Installed signed Release (`13a1122`) live check: `P1`/`P3`/`P4`/`L6` verified across AeroSpace workspaces `3` and `9` (zero workspace jumps, typing routed into search, copy-only fallback reported cleanly); `P2` and `P5` automatic `⌘V` delivery remain gated on toggling Accessibility permission on for `~/Applications/Copyloom.app` in System Settings, and `PasteCoordinator`'s conservative `120 ms` focus-settling window is retained until `P2`/`P5` are verified with Accessibility granted.
+  - Installed signed Release (`1d761eb` / `ea5669f`) live check (2026-12-07, Accessibility granted):
+    - **Latency (`/usr/bin/log`, `count=60`):** cold `116.24 ms`; warm `81.14 ms / 80.37 ms / 76.31 ms` (`load=0.00ms`).
+    - **P2 (Workspaces `3` and `9` / TextEdit):** `⌃⌘V` → filter → `Return` pasted the exact clip into TextEdit on both workspaces with zero AeroSpace jumps (`3 → 3 → 3`, `9 → 9 → 9`).
+    - **P5 (Mid-delivery focus switch, T5):** switching focus to Finder during the `120 ms` settle window aborted `⌘V`, left TextEdit empty, did not reactivate TextEdit (`front=Finder`), and reported `"Copied; focus changed before automatic paste."`.
 
 Paste safety with the panel:
 
