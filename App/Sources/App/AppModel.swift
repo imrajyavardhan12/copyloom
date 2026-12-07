@@ -126,6 +126,7 @@ final class AppModel {
       let libraryModel = LibraryModel(
         repository: database.repository,
         transformOutputKind: { outputGate.kind(for: $0) },
+        clipboardText: { NSPasteboard.general.string(forType: .string) },
         libraryExporter: { destination in
           do {
             let manifest = try await archiveExporter.export(to: destination)

@@ -126,3 +126,59 @@ struct LibraryCard: View {
     .onDrag { LibraryView.dragProvider(for: clip) }
   }
 }
+
+struct SnippetRow: View {
+  let snippet: Snippet
+  let isSelected: Bool
+  let highlightTerms: [String]
+  let shortcutIndex: Int?
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: snippet.isCode ? "chevron.left.forwardslash.chevron.right" : "text.insert")
+        .font(.system(size: 14, weight: .regular))
+        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+        .frame(width: 28, height: 28)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 6) {
+          HighlightedText(text: snippet.title, terms: highlightTerms, emphasize: true)
+            .font(.system(size: 13.5, weight: .medium))
+            .lineLimit(1)
+          if let keyword = snippet.keyword {
+            HighlightedText(text: keyword, terms: highlightTerms, emphasize: true)
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(.secondary)
+              .padding(.horizontal, 5)
+              .padding(.vertical, 1)
+              .background(Color.primary.opacity(0.06), in: Capsule())
+              .lineLimit(1)
+          }
+        }
+        HighlightedText(
+          text: snippet.body
+            .prefix(200)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " "),
+          terms: highlightTerms,
+          emphasize: true
+        )
+        .font(.system(size: 11.5, design: snippet.isCode ? .monospaced : .default))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+      }
+      Spacer(minLength: 4)
+      if let shortcutIndex {
+        Text("⌘\(shortcutIndex)")
+          .font(.system(size: 10.5, weight: .regular).monospacedDigit())
+          .foregroundStyle(.tertiary)
+          .frame(minWidth: 20, alignment: .trailing)
+          .accessibilityHidden(true)
+      }
+    }
+    .padding(.vertical, 3)
+    .accessibilityElement(children: .combine)
+  }
+}

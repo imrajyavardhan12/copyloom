@@ -382,7 +382,11 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
     where (modifiers == .command && (search == nil || search?.string.isEmpty == true))
       || (modifiers == .option && search == nil):
       guard !model.isLoading else { return true }
-      if let id = model.selectedID { Task { await model.scheduleDelete(id: id) } }
+      if model.isShowingSnippets {
+        if let id = model.selectedSnippetID { Task { await model.deleteSnippet(id: id) } }
+      } else if let id = model.selectedID {
+        Task { await model.scheduleDelete(id: id) }
+      }
       return true
     case kVK_ANSI_Z
     where modifiers == .command

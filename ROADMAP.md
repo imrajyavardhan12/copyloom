@@ -88,7 +88,7 @@ Slice order and decisions: [ADR 0005](docs/decisions/0005-library.md).
 - [x] unified non-activating Library clipboard surface replacing Quick Paste panel ([ADR 0009](docs/decisions/0009-library-as-clipboard-surface-trial.md))
 - [x] transient Paste Queue with explicit lifecycle (slice 1: `⇧↩` / Library add, `⌃⌥V` Paste Next; slice 2: `⌃⌥C` Collect Mode with menu indicator and privacy-skip reporting, [ADR 0007](docs/decisions/0007-paste-queue.md))
 - [ ] reusable heterogeneous bundles referencing clip IDs
-- [ ] snippets
+- [x] snippets (reusable templates with single-pass `{{date}}`/`{{time}}`/`{{datetime}}`/`{{uuid}}`/`{{clipboard}}` rendering, retention-exempt SQLite storage via migration `007_snippets`, Library search/editor, and delivery)
 - [ ] optional global text expansion after a separate Input Monitoring/Accessibility design review
 - [ ] screenshot-folder monitoring after explicit folder selection
 

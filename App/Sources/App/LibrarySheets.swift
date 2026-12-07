@@ -8,6 +8,8 @@ enum LibrarySheet: Identifiable, Hashable {
   case renameCollection(UUID)
   case newSmart
   case renameSmart(UUID)
+  case newSnippet(initialBody: String, isCode: Bool)
+  case editSnippet(UUID)
   case transformPalette
 
   var id: String {
@@ -16,6 +18,8 @@ enum LibrarySheet: Identifiable, Hashable {
     case .renameCollection(let id): "rename-collection-\(id.uuidString)"
     case .newSmart: "new-smart"
     case .renameSmart(let id): "rename-smart-\(id.uuidString)"
+    case .newSnippet: "new-snippet"
+    case .editSnippet(let id): "edit-snippet-\(id.uuidString)"
     case .transformPalette: "transform-palette"
     }
   }
@@ -207,6 +211,115 @@ struct SmartSheet: View {
     }
     .padding(20)
     .frame(width: 380)
+  }
+}
+
+struct SnippetSheet: View {
+  let model: LibraryModel
+  let editingID: UUID?
+  @State private var title: String
+  @State private var keyword: String
+  @State private var snippetBody: String
+  @State private var isCode: Bool
+  let done: () -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  init(
+    model: LibraryModel,
+    editingID: UUID? = nil,
+    title: String = "",
+    keyword: String = "",
+    body: String = "",
+    isCode: Bool = false,
+    done: @escaping () -> Void
+  ) {
+    self.model = model
+    self.editingID = editingID
+    self._title = State(initialValue: title)
+    self._keyword = State(initialValue: keyword)
+    self._snippetBody = State(initialValue: body)
+    self._isCode = State(initialValue: isCode)
+    self.done = done
+  }
+
+  private var canSave: Bool {
+    !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !snippetBody.isEmpty
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text(editingID == nil ? "New Snippet" : "Edit Snippet")
+        .font(.headline)
+      TextField("Title", text: $title)
+        .textFieldStyle(.roundedBorder)
+      HStack(spacing: 10) {
+        TextField("Keyword (optional, e.g. ;sig)", text: $keyword)
+          .textFieldStyle(.roundedBorder)
+          .font(.system(.body, design: .monospaced))
+        Toggle("Code", isOn: $isCode)
+          .toggleStyle(.checkbox)
+      }
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Template")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        TextEditor(text: $snippetBody)
+          .font(.system(.body, design: isCode ? .monospaced : .default))
+          .frame(minHeight: 130, maxHeight: 220)
+          .padding(6)
+          .background(
+            Color.primary.opacity(0.04),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+          )
+          .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+              .strokeBorder(ClipStyle.hairline, lineWidth: 1)
+          }
+        HStack(spacing: 6) {
+          Text("Insert:")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          ForEach(SnippetRenderer.supportedTokens, id: \.self) { token in
+            Button(token) {
+              snippetBody.append(token)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11, design: .monospaced))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+          }
+        }
+      }
+      if let error = model.snippetFormError {
+        Text(error)
+          .font(.caption)
+          .foregroundStyle(.red)
+      }
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }
+          .keyboardShortcut(.cancelAction)
+        Button("Save") {
+          Task {
+            let ok: Bool
+            if let editingID {
+              ok = await model.updateSnippet(
+                id: editingID, title: title, keyword: keyword, body: snippetBody, isCode: isCode)
+            } else {
+              ok = await model.createSnippet(
+                title: title, keyword: keyword, body: snippetBody, isCode: isCode)
+            }
+            if ok { done() }
+          }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(!canSave)
+      }
+    }
+    .padding(20)
+    .frame(width: 440)
+    .onAppear { model.clearSnippetFormError() }
   }
 }
 

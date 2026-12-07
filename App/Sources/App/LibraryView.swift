@@ -55,6 +55,8 @@ struct LibraryView: View {
             Label(section.title, systemImage: section.systemImage)
               .tag(LibraryTarget.section(section))
           }
+          Label("Snippets", systemImage: "text.insert")
+            .tag(LibraryTarget.snippets)
         }
         Section("Collections") {
           ForEach(model.collections) { collection in
@@ -95,7 +97,9 @@ struct LibraryView: View {
     } content: {
       VStack(spacing: 0) {
         contentList
-        FilterSuggestionBar(query: $bindableBridge.searchQuery)
+        if !model.isShowingSnippets {
+          FilterSuggestionBar(query: $bindableBridge.searchQuery)
+        }
         if model.pendingDelete != nil {
           UndoDeleteBar(model: model)
         }
@@ -109,6 +113,10 @@ struct LibraryView: View {
       .navigationSubtitle(resultCountSubtitle)
       .toolbar {
         Menu {
+          Button("New Snippet") {
+            sheet = .newSnippet(initialBody: "", isCode: false)
+          }
+          Divider()
           Button("New Collection") {
             sheetName = ""
             sheet = .newCollection
@@ -119,7 +127,7 @@ struct LibraryView: View {
             sheet = .newSmart
           }
         } label: {
-          Label("New collection", systemImage: "plus")
+          Label("New", systemImage: "plus")
         }
         if model.exportState == .running {
           HStack(spacing: 6) {
@@ -149,7 +157,16 @@ struct LibraryView: View {
       }
     } detail: {
       InspectorView(
-        model: model, highlightTerms: model.settledHighlightTerms, minuteClock: minuteClock)
+        model: model,
+        highlightTerms: model.settledHighlightTerms,
+        minuteClock: minuteClock,
+        onSaveAsSnippet: { clip in
+          sheet = .newSnippet(initialBody: clip.text, isCode: clip.kind == .code)
+        },
+        onEditSnippet: { snippet in
+          sheet = .editSnippet(snippet.id)
+        }
+      )
     }
     // Search lives in the toolbar: on macOS 26 the toolbar's scroll-edge blur covers a custom
     // header at the top of the column and leaves the field a smudge.
@@ -187,6 +204,7 @@ struct LibraryView: View {
   private var targetSelection: Binding<LibraryTarget?> {
     Binding(
       get: {
+        if model.isShowingSnippets { return .snippets }
         if let id = model.activeCollectionID { return .collection(id) }
         if let id = model.activeSmartQueryID { return .smart(id) }
         return .section(model.section)
@@ -277,6 +295,23 @@ struct LibraryView: View {
           if model.errorMessage == nil { sheet = nil }
         }
       }
+    case .newSnippet(let initialBody, let isCode):
+      SnippetSheet(model: model, body: initialBody, isCode: isCode) {
+        sheet = nil
+      }
+    case .editSnippet(let id):
+      if let snippet = model.snippets.first(where: { $0.id == id }) {
+        SnippetSheet(
+          model: model,
+          editingID: snippet.id,
+          title: snippet.title,
+          keyword: snippet.keyword ?? "",
+          body: snippet.body,
+          isCode: snippet.isCode
+        ) {
+          sheet = nil
+        }
+      }
     case .transformPalette:
       TransformPaletteSheet(model: model)
     }
@@ -284,6 +319,11 @@ struct LibraryView: View {
   @ViewBuilder
   private func clipMenu(_ clip: ClipSummary) -> some View {
     Button("Copy") { Task { await copyClip(clip) } }
+    if clip.kind != .image {
+      Button("Save as Snippet…") {
+        sheet = .newSnippet(initialBody: clip.text, isCode: clip.kind == .code)
+      }
+    }
     if let pasteQueue {
       Button("Add to Paste Queue") { pasteQueue.add(clip.id) }
     }
@@ -318,8 +358,23 @@ struct LibraryView: View {
     )
   }
 
+  private var snippetSelection: Binding<UUID?> {
+    Binding(
+      get: { model.selectedSnippetID },
+      set: { model.selectSnippet(id: $0) }
+    )
+  }
+
   private var resultCountSubtitle: String {
     guard model.errorMessage == nil else { return "" }
+    if model.isShowingSnippets {
+      let count = model.filteredSnippets.count
+      guard count > 0 else { return "" }
+      if model.isShowingSearchResults {
+        return count == 1 ? "1 match" : "\(count) matches"
+      }
+      return count == 1 ? "1 snippet" : "\(count) snippets"
+    }
     let count = model.items.count
     guard count > 0 else { return "" }
     let suffix = model.hasMoreItems ? "+" : ""
@@ -332,7 +387,69 @@ struct LibraryView: View {
   @ViewBuilder
   private var contentList: some View {
     let terms = model.settledHighlightTerms
-    if let errorMessage = model.errorMessage {
+    if model.isShowingSnippets {
+      if let errorMessage = model.errorMessage {
+        ContentUnavailableView(
+          "Snippets unavailable",
+          systemImage: "exclamationmark.triangle",
+          description: Text(errorMessage)
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if model.filteredSnippets.isEmpty && !model.isLoading {
+        ContentUnavailableView {
+          Label(
+            bridge.searchQuery.isEmpty ? "No snippets yet" : "No matching snippets",
+            systemImage: bridge.searchQuery.isEmpty ? "text.insert" : "magnifyingglass")
+        } description: {
+          Text(
+            bridge.searchQuery.isEmpty
+              ? "Save reusable text or code templates with optional {{date}} and {{clipboard}} placeholders."
+              : "Try another title, keyword, or word from the template."
+          )
+        } actions: {
+          if bridge.searchQuery.isEmpty {
+            Button("New Snippet") {
+              sheet = .newSnippet(initialBody: "", isCode: false)
+            }
+            .buttonStyle(.borderedProminent)
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ScrollViewReader { proxy in
+          List(
+            Array(model.filteredSnippets.enumerated()), id: \.element.id,
+            selection: snippetSelection
+          ) { index, snippet in
+            SnippetRow(
+              snippet: snippet,
+              isSelected: model.selectedSnippetID == snippet.id,
+              highlightTerms: terms,
+              shortcutIndex: index < 9 && model.acceptsDelivery ? index + 1 : nil
+            )
+            .listRowSeparator(.hidden)
+            .contextMenu {
+              Button("Copy") {
+                let rendered = model.renderSnippet(snippet)
+                guard !rendered.isEmpty else { return }
+                try? PasteboardClipCopier { _ in nil }.copyText(rendered, sourceBundleID: nil)
+              }
+              Button("Edit…") {
+                sheet = .editSnippet(snippet.id)
+              }
+              Divider()
+              Button("Delete", role: .destructive) {
+                Task { await model.deleteSnippet(id: snippet.id) }
+              }
+            }
+          }
+          .listStyle(.inset)
+          .onChange(of: model.selectedSnippetID) { _, id in
+            if let id { proxy.scrollTo(id) }
+          }
+        }
+      }
+    } else if let errorMessage = model.errorMessage {
       if errorMessage == "Invalid search query",
         !FilterSuggestions.suggestions(for: bridge.searchQuery).isEmpty
       {

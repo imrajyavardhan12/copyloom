@@ -19,6 +19,8 @@ struct InspectorView: View {
   let model: LibraryModel
   let highlightTerms: [String]
   let minuteClock: MinuteClock
+  var onSaveAsSnippet: ((ClipSummary) -> Void)? = nil
+  var onEditSnippet: ((Snippet) -> Void)? = nil
   @State private var copyError = false
   /// Identity of the clip whose async inspector state below is populated.
   /// Gating reads on `loadedClipID == clip.id` prevents flashing a prior clip's
@@ -45,7 +47,17 @@ struct InspectorView: View {
   private static let statisticsLimit = 200_000
 
   var body: some View {
-    if let clip = model.selectedClip {
+    if model.isShowingSnippets {
+      if let snippet = model.selectedSnippet {
+        snippetInspector(for: snippet)
+      } else {
+        ContentUnavailableView(
+          "No snippet selected",
+          systemImage: "text.insert",
+          description: Text("Select a snippet to preview or edit it.")
+        )
+      }
+    } else if let clip = model.selectedClip {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           header(for: clip)
@@ -688,6 +700,14 @@ struct InspectorView: View {
             .foregroundStyle(.secondary)
         }
       }
+      if clip.kind != .image, let onSaveAsSnippet {
+        Button {
+          onSaveAsSnippet(clip)
+        } label: {
+          Label("Save as Snippet", systemImage: "text.insert")
+        }
+        .buttonStyle(.borderless)
+      }
       Spacer()
       Button(role: .destructive) {
         Task { await model.scheduleDelete(id: clip.id) }
@@ -696,6 +716,118 @@ struct InspectorView: View {
       }
       .buttonStyle(.borderless)
       .foregroundStyle(.red.opacity(0.85))
+    }
+  }
+
+  private func snippetInspector(for snippet: Snippet) -> some View {
+    let tokens = SnippetRenderer.dynamicTokens(in: snippet.body)
+    return ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+              Text(snippet.title)
+                .font(.system(size: 17, weight: .semibold))
+              if let keyword = snippet.keyword {
+                Text(keyword)
+                  .font(.system(size: 11.5, design: .monospaced))
+                  .foregroundStyle(.secondary)
+                  .padding(.horizontal, 7)
+                  .padding(.vertical, 2)
+                  .background(Color.primary.opacity(0.06), in: Capsule())
+              }
+            }
+            HStack(spacing: 5) {
+              Text(snippet.isCode ? "Code Snippet" : "Snippet")
+              Text("·")
+              ClipAgeText(
+                date: snippet.lastUsedAt ?? snippet.updatedAt, style: .spoken, clock: minuteClock)
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(.secondary)
+          }
+          Spacer()
+        }
+
+        VStack(alignment: .leading, spacing: 6) {
+          card {
+            HighlightedText(
+              text: String(snippet.body.prefix(Self.textPreviewLimit)), terms: highlightTerms
+            )
+            .font(.system(.body, design: snippet.isCode ? .monospaced : .default))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          if !tokens.isEmpty {
+            Text("Expands \(tokens.joined(separator: ", ")) on paste or copy.")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
+
+        VStack(spacing: 10) {
+          metadataRow("Created", snippet.createdAt.formatted(date: .abbreviated, time: .shortened))
+          if snippet.updatedAt != snippet.createdAt {
+            metadataRow(
+              "Updated", snippet.updatedAt.formatted(date: .abbreviated, time: .shortened))
+          }
+          if snippet.useCount > 0 {
+            metadataRow("Used", "\(snippet.useCount) \(snippet.useCount == 1 ? "time" : "times")")
+          }
+        }
+
+        Divider()
+
+        if model.acceptsDelivery, let target = model.pasteTargetName {
+          Button {
+            Task { await model.activateSelected() }
+          } label: {
+            Label("Paste to \(target)", systemImage: "return")
+              .frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.borderedProminent)
+          .controlSize(.large)
+          .help("Return. ⌘Return copies only.")
+        }
+
+        HStack(spacing: 10) {
+          Button {
+            let rendered = model.renderSnippet(snippet)
+            guard !rendered.isEmpty else { return }
+            copyInline(rendered, tag: "snippet-copy")
+          } label: {
+            Label(
+              copiedTag == "snippet-copy" ? "Copied" : "Copy",
+              systemImage: copiedTag == "snippet-copy" ? "checkmark" : "doc.on.doc"
+            )
+          }
+          .buttonStyle(.bordered)
+          if let onEditSnippet {
+            Button {
+              onEditSnippet(snippet)
+            } label: {
+              Label("Edit…", systemImage: "pencil")
+            }
+            .buttonStyle(.borderless)
+          }
+          Spacer()
+          Button(role: .destructive) {
+            Task { await model.deleteSnippet(id: snippet.id) }
+          } label: {
+            Label("Delete", systemImage: "trash")
+          }
+          .buttonStyle(.borderless)
+          .foregroundStyle(.red.opacity(0.85))
+        }
+
+        if copyError {
+          Text("Copy failed.")
+            .font(.caption)
+            .foregroundStyle(.red)
+        }
+      }
+      .padding(20)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 
