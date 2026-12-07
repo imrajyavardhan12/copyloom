@@ -17,7 +17,7 @@ struct SnippetTests {
     let context = SnippetRenderContext(
       now: date,
       calendar: calendar,
-      clipboardText: "literal {{date}} {{clipboard}}",
+      clipboard: .text("literal {{date}} {{clipboard}}"),
       makeUUID: { fixedID }
     )
 
@@ -26,7 +26,9 @@ struct SnippetTests {
     let rendered = SnippetRenderer.render(body, context: context)
     #expect(
       rendered
-        == "Date=2026-12-07 Time=09:05 Full=2026-12-07 09:05 ID=12345678-1234-1234-1234-123456789abc Clip=literal {{date}} {{clipboard}} Keep={{unknown}} Broken={{foo 2026-12-07 Tail={{unclosed"
+        == .rendered(
+          "Date=2026-12-07 Time=09:05 Full=2026-12-07 09:05 ID=12345678-1234-1234-1234-123456789abc Clip=literal {{date}} {{clipboard}} Keep={{unknown}} Broken={{foo 2026-12-07 Tail={{unclosed"
+        )
     )
     #expect(SnippetRenderer.containsClipboardToken(body))
     #expect(
@@ -34,7 +36,38 @@ struct SnippetTests {
         "{{date}}", "{{time}}", "{{datetime}}", "{{uuid}}", "{{clipboard}}",
       ])
     #expect(!SnippetRenderer.containsClipboardToken("plain {{unknown}}"))
+    #expect(!SnippetRenderer.containsClipboardToken("{{{clipboard}}}"))
+    #expect(
+      SnippetRenderer.render("{{{clipboard}}}", context: context) == .rendered("{{{clipboard}}}"))
     #expect(SnippetRenderer.dynamicTokens(in: "plain {{unknown}}").isEmpty)
+  }
+
+  @Test(
+    "renderer stays linear on hostile braces, fails closed on protected clipboard, and caps expansion"
+  )
+  func rendererHandlesHostileInputsAndBounds() {
+    // 50k unclosed "{{" followed by "}}" must scan in O(n) with bounded lookahead.
+    let hostile = String(repeating: "{{", count: 50_000) + "}}"
+    #expect(SnippetRenderer.dynamicTokens(in: hostile).isEmpty)
+    #expect(SnippetRenderer.render(hostile, context: SnippetRenderContext()) == .rendered(hostile))
+
+    // Protected clipboard blocks templates containing {{clipboard}}, but not plain templates.
+    let protectedContext = SnippetRenderContext(clipboard: .protected)
+    #expect(
+      SnippetRenderer.render("Hello {{clipboard}}", context: protectedContext)
+        == .protectedClipboard)
+    #expect(
+      SnippetRenderer.render("Plain text", context: protectedContext) == .rendered("Plain text"))
+
+    // Expansion bomb is capped before allocating unbounded memory.
+    let bomb = String(repeating: "{{clipboard}}", count: 2_000)
+    let oneKB = String(repeating: "x", count: 1_024)
+    #expect(
+      SnippetRenderer.render(
+        bomb,
+        context: SnippetRenderContext(clipboard: .text(oneKB)),
+        maxBytes: Snippet.maxRenderedBytes
+      ) == .outputTooLarge)
   }
 
   @Test("stores, updates, orders by use, enforces unique keywords, and survives retention sweeps")
@@ -91,12 +124,44 @@ struct SnippetTests {
     try await repo.deleteSnippet(id: third.id)
     #expect(try await repo.listSnippets().count == 2)
 
-    // Invalid empty title/body rejected.
-    await #expect(throws: SnippetError.invalid) {
+    // Updating a snippet with its own keyword succeeds; colliding with another fails; missing throws notFound.
+    _ = try await repo.updateSnippet(
+      id: first.id, title: "Daily Standup", keyword: ";standup", body: "Updated", isCode: false,
+      at: t2)
+    _ = try await repo.updateSnippet(
+      id: second.id, title: "SQL snippet", keyword: ";sql", body: "SELECT 1;", isCode: true, at: t2)
+    await #expect(throws: SnippetError.duplicateKeyword) {
+      try await repo.updateSnippet(
+        id: second.id, title: "SQL snippet", keyword: ";STANDUP", body: "SELECT 1;", isCode: true,
+        at: t2)
+    }
+    let missingID = UUID()
+    await #expect(throws: SnippetError.notFound(missingID)) {
+      try await repo.updateSnippet(
+        id: missingID, title: "Ghost", keyword: nil, body: "x", isCode: false, at: t2)
+    }
+
+    // Invalid empty/oversized fields throw distinct SnippetError cases.
+    await #expect(throws: SnippetError.emptyTitleOrBody) {
       try await repo.createSnippet(title: "   ", keyword: nil, body: "ok", isCode: false, at: t2)
     }
-    await #expect(throws: SnippetError.invalid) {
+    await #expect(throws: SnippetError.emptyTitleOrBody) {
       try await repo.createSnippet(title: "Title", keyword: nil, body: "", isCode: false, at: t2)
+    }
+    await #expect(throws: SnippetError.titleTooLong) {
+      try await repo.createSnippet(
+        title: String(repeating: "a", count: Snippet.maxTitleLength + 1),
+        keyword: nil, body: "ok", isCode: false, at: t2)
+    }
+    await #expect(throws: SnippetError.bodyTooLarge) {
+      try await repo.createSnippet(
+        title: "Huge", keyword: nil, body: String(repeating: "b", count: Snippet.maxBodyBytes + 1),
+        isCode: false, at: t2)
+    }
+    await #expect(throws: SnippetError.keywordTooLong) {
+      try await repo.createSnippet(
+        title: "Long key", keyword: String(repeating: "k", count: Snippet.maxKeywordLength + 1),
+        body: "ok", isCode: false, at: t2)
     }
   }
 }

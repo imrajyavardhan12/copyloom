@@ -267,7 +267,7 @@ public final class LibraryModel {
   @ObservationIgnored private let transformRegistry: TransformRegistry
   @ObservationIgnored private let transformOutputKind: @Sendable (String) -> ClipKind?
   @ObservationIgnored private let makeID: @Sendable () -> UUID
-  @ObservationIgnored private let clipboardText: @MainActor @Sendable () -> String?
+  @ObservationIgnored private let clipboardRead: @MainActor @Sendable () -> SnippetClipboardRead
   @ObservationIgnored private let ocrRefreshWait: @Sendable () async throws -> Void
   @ObservationIgnored private let libraryExporter:
     (@Sendable (URL) async throws -> LibraryExportSummary)?
@@ -317,7 +317,7 @@ public final class LibraryModel {
     transforms: TransformRegistry = .builtIn,
     transformOutputKind: @escaping @Sendable (String) -> ClipKind? = { _ in nil },
     makeID: @escaping @Sendable () -> UUID = { UUID() },
-    clipboardText: @escaping @MainActor @Sendable () -> String? = { nil },
+    clipboardRead: @escaping @MainActor @Sendable () -> SnippetClipboardRead = { .empty },
     libraryExporter: (@Sendable (URL) async throws -> LibraryExportSummary)? = nil,
     libraryImportPlanner: ImportAction? = nil,
     libraryImporter: ImportAction? = nil,
@@ -332,7 +332,7 @@ public final class LibraryModel {
     self.transformRegistry = transforms
     self.transformOutputKind = transformOutputKind
     self.makeID = makeID
-    self.clipboardText = clipboardText
+    self.clipboardRead = clipboardRead
     self.repository = repository
     self.parser = parser
     self.now = now
@@ -391,12 +391,20 @@ public final class LibraryModel {
     deliveryError = nil
   }
 
-  /// Cycles through static library sections (`⌘[` / `⌘]`).
+  /// Cycles through static library sections and Snippets (`⌘[` / `⌘]`).
   public func cycleSection(by delta: Int) async {
-    let sections = LibrarySection.allCases
-    guard let current = sections.firstIndex(of: section) else { return }
-    let next = (current + delta + sections.count) % sections.count
-    await select(section: sections[next])
+    let targets: [LibraryTarget] = LibrarySection.allCases.map(LibraryTarget.section) + [.snippets]
+    let currentTarget: LibraryTarget = isShowingSnippets ? .snippets : .section(section)
+    guard let current = targets.firstIndex(of: currentTarget) else { return }
+    let next = (current + delta + targets.count) % targets.count
+    switch targets[next] {
+    case .section(let targetSection):
+      await select(section: targetSection)
+    case .snippets:
+      await selectSnippets()
+    case .collection, .smart:
+      break
+    }
   }
 
   public var title: String {
@@ -458,16 +466,9 @@ public final class LibraryModel {
   public func createSnippet(
     title: String, keyword: String?, body: String, isCode: Bool
   ) async -> Bool {
-    snippetFormError = nil
-    do {
-      let created = try await repository.createSnippet(
+    await saveSnippet {
+      try await repository.createSnippet(
         title: title, keyword: keyword, body: body, isCode: isCode, at: now())
-      await refreshSnippets()
-      if isShowingSnippets { selectedSnippetID = created.id }
-      return true
-    } catch {
-      snippetFormError = Self.snippetErrorMessage(for: error)
-      return false
     }
   }
 
@@ -475,16 +476,49 @@ public final class LibraryModel {
   public func updateSnippet(
     id: UUID, title: String, keyword: String?, body: String, isCode: Bool
   ) async -> Bool {
+    await saveSnippet {
+      try await repository.updateSnippet(
+        id: id, title: title, keyword: keyword, body: body, isCode: isCode, at: now())
+    }
+  }
+
+  private func saveSnippet(_ operation: () async throws -> Snippet) async -> Bool {
     snippetFormError = nil
     do {
-      let updated = try await repository.updateSnippet(
-        id: id, title: title, keyword: keyword, body: body, isCode: isCode, at: now())
-      await refreshSnippets()
-      if isShowingSnippets { selectedSnippetID = updated.id }
+      let saved = try await operation()
+      if isShowingSnippets {
+        await refreshSnippets()
+        if filteredSnippets.contains(where: { $0.id == saved.id }) {
+          selectedSnippetID = saved.id
+        }
+      }
       return true
     } catch {
       snippetFormError = Self.snippetErrorMessage(for: error)
       return false
+    }
+  }
+
+  public func recordSnippetUse(id: UUID) async {
+    let usedAt = now()
+    try? await repository.recordSnippetUse(id: id, at: usedAt)
+    guard let index = snippets.firstIndex(where: { $0.id == id }) else { return }
+    let existing = snippets[index]
+    let updated = Snippet(
+      id: existing.id,
+      title: existing.title,
+      keyword: existing.keyword,
+      body: existing.body,
+      isCode: existing.isCode,
+      useCount: existing.useCount + 1,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+      lastUsedAt: usedAt
+    )
+    snippets.remove(at: index)
+    snippets.insert(updated, at: 0)
+    if isShowingSnippets {
+      applySnippetFilter(requestedQuery ?? "")
     }
   }
 
@@ -511,19 +545,27 @@ public final class LibraryModel {
 
   /// Renders a snippet's dynamic tokens. Only reads the live clipboard when
   /// the template actually contains `{{clipboard}}`.
-  public func renderSnippet(_ snippet: Snippet) -> String {
-    let liveClipboard =
-      SnippetRenderer.containsClipboardToken(snippet.body) ? clipboardText() : nil
+  public func renderSnippet(_ snippet: Snippet) -> SnippetRenderResult {
+    let liveClipboard: SnippetClipboardRead =
+      SnippetRenderer.containsClipboardToken(snippet.body) ? clipboardRead() : .empty
     return SnippetRenderer.render(
       snippet.body,
       context: SnippetRenderContext(
-        now: now(), calendar: calendar, clipboardText: liveClipboard, makeUUID: makeID)
+        now: now(), calendar: calendar, clipboard: liveClipboard, makeUUID: makeID)
     )
   }
 
+  public static func renderFailureMessage(for result: SnippetRenderResult) -> String? {
+    switch result {
+    case .rendered: nil
+    case .empty: "Nothing to paste from this snippet"
+    case .protectedClipboard: "Clipboard holds protected content; snippet was not pasted"
+    case .outputTooLarge: "Rendered snippet is too large to paste"
+    }
+  }
+
   private func applySnippetFilter(_ rawQuery: String) {
-    let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    let terms = trimmed.isEmpty ? [] : parser.highlightTerms(from: trimmed)
+    let terms = Self.snippetSearchTerms(from: rawQuery)
     if terms.isEmpty {
       filteredSnippets = snippets
       isShowingSearchResults = false
@@ -547,10 +589,37 @@ public final class LibraryModel {
     }
   }
 
+  /// Splits snippet queries on whitespace while preserving `"quoted phrases"`,
+  /// leaving `key:value` text (such as `type:json` or `is:open`) searchable.
+  private static func snippetSearchTerms(from raw: String) -> [String] {
+    var terms: [String] = []
+    var current = ""
+    var inQuotes = false
+    for ch in raw {
+      if ch == "\"" {
+        inQuotes.toggle()
+        continue
+      }
+      if ch.isWhitespace && !inQuotes {
+        if !current.isEmpty {
+          terms.append(current)
+          current = ""
+        }
+      } else {
+        current.append(ch)
+      }
+    }
+    if !current.isEmpty { terms.append(current) }
+    return terms
+  }
+
   private static func snippetErrorMessage(for error: Error) -> String {
     switch error as? SnippetError {
     case .duplicateKeyword: "That keyword is already used by another snippet"
-    case .invalid: "Enter a title and snippet text"
+    case .emptyTitleOrBody: "Enter a title and snippet text"
+    case .titleTooLong: "Title is too long (maximum \(Snippet.maxTitleLength) characters)"
+    case .bodyTooLarge: "Snippet exceeds the 256 KB size limit"
+    case .keywordTooLong: "Keyword is too long (maximum \(Snippet.maxKeywordLength) bytes)"
     case .notFound: "That snippet no longer exists"
     case nil: "Unable to save the snippet"
     }
@@ -990,9 +1059,9 @@ public final class LibraryModel {
     case .clip(let clip):
       clipToDeliver = clip
     case .snippet(let snippet):
-      let rendered = renderSnippet(snippet)
-      guard !rendered.isEmpty else {
-        deliveryError = "Nothing to paste from this snippet"
+      let renderedResult = renderSnippet(snippet)
+      guard case .rendered(let rendered) = renderedResult else {
+        deliveryError = Self.renderFailureMessage(for: renderedResult)
         return
       }
       clipToDeliver = ClipSummary(
@@ -1011,14 +1080,17 @@ public final class LibraryModel {
       try await delivery.deliver(clipToDeliver, mode: mode)
     } catch {
       // Nothing was written (a missing image file, say): no use, stay open.
-      deliveryError = "Unable to deliver the selected clip"
+      switch payload {
+      case .clip: deliveryError = "Unable to deliver the selected clip"
+      case .snippet: deliveryError = "Unable to deliver the selected snippet"
+      }
       return
     }
     switch payload {
     case .clip(let clip):
       try? await repository.recordUse(id: clip.id, at: now())
     case .snippet(let snippet):
-      try? await repository.recordSnippetUse(id: snippet.id, at: now())
+      await recordSnippetUse(id: snippet.id)
     }
     if queryDeferred {
       queryDeferred = false
@@ -1335,7 +1407,9 @@ public final class LibraryModel {
     importTask = nil
     importProgress = nil
     // Whatever was imported, even by a cancelled run, is already in the store.
-    await refresh()
+    if !isShowingSnippets {
+      await refresh()
+    }
     await refreshCollections()
   }
 

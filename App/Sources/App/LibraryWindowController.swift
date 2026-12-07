@@ -355,7 +355,8 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       }
       return true
     case kVK_Tab
-    where modifiers.isDisjoint(with: [.command, .option, .control, .shift]) && search != nil:
+    where modifiers.isDisjoint(with: [.command, .option, .control, .shift])
+      && search != nil && !model.isShowingSnippets:
       guard let field = searchField(in: window),
         let first = FilterSuggestions.suggestions(for: field.stringValue).first
       else {
@@ -383,7 +384,7 @@ final class LibraryWindowController: NSObject, NSWindowDelegate {
       || (modifiers == .option && search == nil):
       guard !model.isLoading else { return true }
       if model.isShowingSnippets {
-        if let id = model.selectedSnippetID { Task { await model.deleteSnippet(id: id) } }
+        if model.selectedSnippetID != nil { bridge.requestSnippetDelete() }
       } else if let id = model.selectedID {
         Task { await model.scheduleDelete(id: id) }
       }

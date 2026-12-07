@@ -15,9 +15,14 @@ final class LibraryWindowBridge {
   var searchQuery = ""
   @ObservationIgnored var acknowledgedSearchClearRevision = 0
   var transformPaletteRequestCount = 0
+  var deleteSnippetRequestCount = 0
 
   func requestTransformPalette() {
     transformPaletteRequestCount &+= 1
+  }
+
+  func requestSnippetDelete() {
+    deleteSnippetRequestCount &+= 1
   }
 }
 
@@ -31,6 +36,7 @@ struct LibraryView: View {
   @State private var sheet: LibrarySheet?
   @State private var sheetName = ""
   @State private var sheetQuery = ""
+  @State private var snippetPendingDelete: Snippet?
 
   init(
     model: LibraryModel,
@@ -136,7 +142,9 @@ struct LibraryView: View {
             Button("Cancel Export") { model.cancelExport() }
           }
         }
-        if model.isLoading && model.items.isEmpty {
+        if model.isLoading
+          && (model.isShowingSnippets ? model.filteredSnippets.isEmpty : model.items.isEmpty)
+        {
           ProgressView()
             .controlSize(.small)
         }
@@ -149,11 +157,13 @@ struct LibraryView: View {
         } label: {
           Label("More", systemImage: "ellipsis.circle")
         }
-        Picker("Density", selection: densitySelection) {
-          Text("List").tag(LibraryDensity.list)
-          Text("Cards").tag(LibraryDensity.cards)
+        if !model.isShowingSnippets {
+          Picker("Density", selection: densitySelection) {
+            Text("List").tag(LibraryDensity.list)
+            Text("Cards").tag(LibraryDensity.cards)
+          }
+          .pickerStyle(.segmented)
         }
-        .pickerStyle(.segmented)
       }
     } detail: {
       InspectorView(
@@ -164,17 +174,47 @@ struct LibraryView: View {
           sheet = .newSnippet(initialBody: clip.text, isCode: clip.kind == .code)
         },
         onEditSnippet: { snippet in
-          sheet = .editSnippet(snippet.id)
+          sheet = .editSnippet(snippet)
+        },
+        onDeleteSnippet: { snippet in
+          snippetPendingDelete = snippet
         }
       )
     }
     // Search lives in the toolbar: on macOS 26 the toolbar's scroll-edge blur covers a custom
     // header at the top of the column and leaves the field a smudge.
-    .searchable(text: $bindableBridge.searchQuery, placement: .toolbar, prompt: "Search clips")
+    .searchable(
+      text: $bindableBridge.searchQuery,
+      placement: .toolbar,
+      prompt: model.isShowingSnippets ? "Search snippets" : "Search clips"
+    )
     .onChange(of: bridge.transformPaletteRequestCount) {
       if let clip = model.selectedClip, !model.transforms(for: clip).isEmpty {
         sheet = .transformPalette
       }
+    }
+    .onChange(of: bridge.deleteSnippetRequestCount) {
+      if model.isShowingSnippets, let snippet = model.selectedSnippet {
+        snippetPendingDelete = snippet
+      }
+    }
+    .alert(
+      "Delete \"\(snippetPendingDelete?.title ?? "")\"?",
+      isPresented: Binding(
+        get: { snippetPendingDelete != nil },
+        set: { if !$0 { snippetPendingDelete = nil } }
+      ),
+      presenting: snippetPendingDelete
+    ) { snippet in
+      Button("Delete", role: .destructive) {
+        snippetPendingDelete = nil
+        Task { await model.deleteSnippet(id: snippet.id) }
+      }
+      Button("Cancel", role: .cancel) {
+        snippetPendingDelete = nil
+      }
+    } message: { _ in
+      Text("This snippet will be permanently removed.")
     }
     .sheet(item: $sheet) { kind in
       sheetView(kind)
@@ -299,18 +339,16 @@ struct LibraryView: View {
       SnippetSheet(model: model, body: initialBody, isCode: isCode) {
         sheet = nil
       }
-    case .editSnippet(let id):
-      if let snippet = model.snippets.first(where: { $0.id == id }) {
-        SnippetSheet(
-          model: model,
-          editingID: snippet.id,
-          title: snippet.title,
-          keyword: snippet.keyword ?? "",
-          body: snippet.body,
-          isCode: snippet.isCode
-        ) {
-          sheet = nil
-        }
+    case .editSnippet(let snippet):
+      SnippetSheet(
+        model: model,
+        editingID: snippet.id,
+        title: snippet.title,
+        keyword: snippet.keyword ?? "",
+        body: snippet.body,
+        isCode: snippet.isCode
+      ) {
+        sheet = nil
       }
     case .transformPalette:
       TransformPaletteSheet(model: model)
@@ -323,6 +361,7 @@ struct LibraryView: View {
       Button("Save as Snippet…") {
         sheet = .newSnippet(initialBody: clip.text, isCode: clip.kind == .code)
       }
+      .disabled(clip.text.utf8.count > Snippet.maxBodyBytes)
     }
     if let pasteQueue {
       Button("Add to Paste Queue") { pasteQueue.add(clip.id) }
@@ -430,16 +469,14 @@ struct LibraryView: View {
             .listRowSeparator(.hidden)
             .contextMenu {
               Button("Copy") {
-                let rendered = model.renderSnippet(snippet)
-                guard !rendered.isEmpty else { return }
-                try? PasteboardClipCopier { _ in nil }.copyText(rendered, sourceBundleID: nil)
+                copySnippet(snippet)
               }
               Button("Edit…") {
-                sheet = .editSnippet(snippet.id)
+                sheet = .editSnippet(snippet)
               }
               Divider()
               Button("Delete", role: .destructive) {
-                Task { await model.deleteSnippet(id: snippet.id) }
+                snippetPendingDelete = snippet
               }
             }
           }
@@ -565,6 +602,13 @@ struct LibraryView: View {
   private func copyClip(_ clip: ClipSummary) async {
     // Copy failures stay silent here; the inspector surfaces them.
     try? await PasteboardClipCopier { await model.image(for: $0) }.copy(clip)
+  }
+
+  private func copySnippet(_ snippet: Snippet) {
+    guard case .rendered(let text) = model.renderSnippet(snippet) else { return }
+    if (try? PasteboardClipCopier { _ in nil }.copyText(text, sourceBundleID: nil)) != nil {
+      Task { await model.recordSnippetUse(id: snippet.id) }
+    }
   }
 }
 
@@ -693,7 +737,9 @@ private struct SurfaceHint: View {
         } else {
           KeycapHint(keys: "↩", label: "Copy", emphasized: true)
         }
-        if pasteQueue != nil { KeycapHint(keys: "⇧↩", label: "Queue") }
+        if pasteQueue != nil && !model.isShowingSnippets {
+          KeycapHint(keys: "⇧↩", label: "Queue")
+        }
         KeycapHint(keys: "esc", label: "Close")
       }
       Spacer(minLength: 0)

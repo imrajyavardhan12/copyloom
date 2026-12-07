@@ -838,7 +838,7 @@ struct LibraryModelTests {
       repository: repo,
       now: { fixedDate },
       calendar: calendar,
-      clipboardText: { "copied {{date}}" }
+      clipboardRead: { .text("copied {{date}}") }
     )
     model.setDelivery(delivery) { _ in dismissed = true }
 
@@ -849,7 +849,7 @@ struct LibraryModelTests {
     let createdFirst = await model.createSnippet(
       title: "Standup", keyword: ";su", body: "Date {{date}} — {{clipboard}}", isCode: false)
     let createdSecond = await model.createSnippet(
-      title: "SQL", keyword: nil, body: "SELECT 1;", isCode: true)
+      title: "SQL", keyword: nil, body: "SELECT 1; type:json", isCode: true)
     #expect(createdFirst && createdSecond)
     #expect(model.filteredSnippets.count == 2)
 
@@ -864,22 +864,101 @@ struct LibraryModelTests {
     model.moveSelection(by: 1)
     #expect(model.selectedSnippetID != initialSelected)
 
-    // Search filters snippets in place and highlights matching terms.
+    // Search filters snippets including key:value tokens (not stripped as clip filters).
+    await model.search("type:json")
+    #expect(model.filteredSnippets.count == 1)
+    #expect(model.filteredSnippets[0].title == "SQL")
+    #expect(model.settledHighlightTerms == ["type:json"])
+
+    // Creating a non-matching snippet while filtered does not select an invisible ID.
+    let createdHidden = await model.createSnippet(
+      title: "Hidden", keyword: nil, body: "unrelated", isCode: false)
+    #expect(createdHidden)
+    #expect(model.selectedSnippetID == model.filteredSnippets[0].id)
+
+    // ⇧↩ queuing returns nil in Snippets; ⌘1 activates by index.
+    #expect(await model.settledSelectionID() == nil)
     await model.search(";su")
     #expect(model.filteredSnippets.count == 1)
-    #expect(model.isShowingSearchResults)
-    #expect(model.settledHighlightTerms == [";su"])
-
-    // Return renders placeholders once without recursively expanding clipboard text.
-    await model.activateSelected()
+    await model.activate(index: 0)
     #expect(delivery.delivered.map(\.text) == ["Date 2026-12-07 — copied {{date}}"])
     #expect(await repo.snippetUsedIDs() == [model.filteredSnippets[0].id])
+    #expect(model.filteredSnippets[0].useCount == 1)
     #expect(dismissed)
+
+    // Deleting the selected snippet selects its neighbor.
+    await model.search("")
+    let firstID = model.filteredSnippets[0].id
+    let secondID = model.filteredSnippets[1].id
+    model.selectSnippet(id: firstID)
+    await model.deleteSnippet(id: firstID)
+    #expect(model.selectedSnippetID == secondID)
 
     // Summon always returns to clean History.
     await model.summon().value
     #expect(!model.isShowingSnippets)
     #expect(model.section == .history)
+  }
+
+  @Test("creating a snippet from History preserves active search and cycling includes Snippets")
+  func snippetCreationPreservesHistoryAndCyclingIncludesSnippets() async {
+    let alpha = summary(kind: .text, text: "alpha note")
+    let beta = summary(kind: .text, text: "beta note")
+    let repo = LibraryRepositorySpy(results: [alpha, beta], filtersByText: true)
+    let model = LibraryModel(repository: repo)
+    await model.search("alpha")
+    model.select(id: alpha.id)
+
+    let created = await model.createSnippet(
+      title: "From History", keyword: nil, body: alpha.text, isCode: false)
+    #expect(created)
+    #expect(!model.isShowingSnippets)
+    #expect(model.items.map(\.id) == [alpha.id])
+    #expect(model.isShowingSearchResults)
+    #expect(model.settledHighlightTerms == ["alpha"])
+    #expect(model.selectedID == alpha.id)
+
+    // ⌘[ from History wraps to Snippets; ⌘] returns to History.
+    await model.cycleSection(by: -1)
+    #expect(model.isShowingSnippets)
+    await model.cycleSection(by: 1)
+    #expect(!model.isShowingSnippets)
+    #expect(model.section == .history)
+  }
+
+  @Test("snippet delivery reports protected, empty, oversized, and failed deliveries cleanly")
+  func snippetDeliveryErrors() async {
+    @MainActor final class Box {
+      var value: SnippetClipboardRead = .protected
+    }
+    let repo = LibraryRepositorySpy(results: [])
+    let delivery = LibraryDeliverySpy()
+    let clipboard = Box()
+    let model = LibraryModel(repository: repo, clipboardRead: { clipboard.value })
+    var dismissed = false
+    model.setDelivery(delivery) { _ in dismissed = true }
+    await model.selectSnippets()
+
+    _ = await model.createSnippet(
+      title: "Clip Ref", keyword: nil, body: "{{clipboard}}", isCode: false)
+    await model.activateSelected()
+    #expect(model.deliveryError == "Clipboard holds protected content; snippet was not pasted")
+    #expect(delivery.delivered.isEmpty)
+    #expect(!dismissed)
+
+    clipboard.value = .empty
+    await model.activateSelected()
+    #expect(model.deliveryError == "Nothing to paste from this snippet")
+
+    clipboard.value = .tooLarge
+    await model.activateSelected()
+    #expect(model.deliveryError == "Rendered snippet is too large to paste")
+
+    clipboard.value = .text("ok")
+    delivery.fails = true
+    await model.activateSelected()
+    #expect(model.deliveryError == "Unable to deliver the selected snippet")
+    #expect(await repo.snippetUsedIDs().isEmpty)
   }
 
   @Test(
@@ -1461,7 +1540,7 @@ private actor LibraryRepositorySpy: ClipRepository {
   ) async throws -> Snippet {
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalized = Snippet.normalizeKeyword(keyword)
-    guard !trimmedTitle.isEmpty, !body.isEmpty else { throw SnippetError.invalid }
+    guard !trimmedTitle.isEmpty, !body.isEmpty else { throw SnippetError.emptyTitleOrBody }
     if let normalized, snippets.contains(where: { $0.keyword == normalized }) {
       throw SnippetError.duplicateKeyword
     }
@@ -1480,7 +1559,7 @@ private actor LibraryRepositorySpy: ClipRepository {
     }
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalized = Snippet.normalizeKeyword(keyword)
-    guard !trimmedTitle.isEmpty, !body.isEmpty else { throw SnippetError.invalid }
+    guard !trimmedTitle.isEmpty, !body.isEmpty else { throw SnippetError.emptyTitleOrBody }
     if let normalized, snippets.contains(where: { $0.id != id && $0.keyword == normalized }) {
       throw SnippetError.duplicateKeyword
     }

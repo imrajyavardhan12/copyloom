@@ -9,7 +9,7 @@ enum LibrarySheet: Identifiable, Hashable {
   case newSmart
   case renameSmart(UUID)
   case newSnippet(initialBody: String, isCode: Bool)
-  case editSnippet(UUID)
+  case editSnippet(Snippet)
   case transformPalette
 
   var id: String {
@@ -19,7 +19,7 @@ enum LibrarySheet: Identifiable, Hashable {
     case .newSmart: "new-smart"
     case .renameSmart(let id): "rename-smart-\(id.uuidString)"
     case .newSnippet: "new-snippet"
-    case .editSnippet(let id): "edit-snippet-\(id.uuidString)"
+    case .editSnippet(let snippet): "edit-snippet-\(snippet.id.uuidString)"
     case .transformPalette: "transform-palette"
     }
   }
@@ -221,7 +221,8 @@ struct SnippetSheet: View {
   @State private var keyword: String
   @State private var snippetBody: String
   @State private var isCode: Bool
-  let done: () -> Void
+  @State private var isSaving = false
+  let done: @MainActor () -> Void
   @Environment(\.dismiss) private var dismiss
 
   init(
@@ -231,7 +232,7 @@ struct SnippetSheet: View {
     keyword: String = "",
     body: String = "",
     isCode: Bool = false,
-    done: @escaping () -> Void
+    done: @escaping @MainActor () -> Void
   ) {
     self.model = model
     self.editingID = editingID
@@ -242,8 +243,24 @@ struct SnippetSheet: View {
     self.done = done
   }
 
+  private var validationHint: String? {
+    if title.trimmingCharacters(in: .whitespacesAndNewlines).count > Snippet.maxTitleLength {
+      return "Title is too long (maximum \(Snippet.maxTitleLength) characters)"
+    }
+    if snippetBody.utf8.count > Snippet.maxBodyBytes {
+      return "Snippet exceeds the 256 KB size limit"
+    }
+    if (Snippet.normalizeKeyword(keyword)?.utf8.count ?? 0) > Snippet.maxKeywordLength {
+      return "Keyword is too long (maximum \(Snippet.maxKeywordLength) bytes)"
+    }
+    return nil
+  }
+
   private var canSave: Bool {
-    !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !snippetBody.isEmpty
+    !isSaving
+      && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !snippetBody.isEmpty
+      && validationHint == nil
   }
 
   var body: some View {
@@ -275,10 +292,11 @@ struct SnippetSheet: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
               .strokeBorder(ClipStyle.hairline, lineWidth: 1)
           }
-        HStack(spacing: 6) {
+        FlowLayout {
           Text("Insert:")
             .font(.caption)
             .foregroundStyle(.secondary)
+            .padding(.vertical, 2)
           ForEach(SnippetRenderer.supportedTokens, id: \.self) { token in
             Button(token) {
               snippetBody.append(token)
@@ -291,16 +309,21 @@ struct SnippetSheet: View {
           }
         }
       }
-      if let error = model.snippetFormError {
+      if let error = validationHint ?? model.snippetFormError {
         Text(error)
           .font(.caption)
           .foregroundStyle(.red)
       }
       HStack {
+        Text("⌘↩ to save")
+          .font(.caption)
+          .foregroundStyle(.secondary)
         Spacer()
         Button("Cancel") { dismiss() }
           .keyboardShortcut(.cancelAction)
         Button("Save") {
+          guard canSave else { return }
+          isSaving = true
           Task {
             let ok: Bool
             if let editingID {
@@ -310,10 +333,13 @@ struct SnippetSheet: View {
               ok = await model.createSnippet(
                 title: title, keyword: keyword, body: snippetBody, isCode: isCode)
             }
+            isSaving = false
             if ok { done() }
           }
         }
-        .keyboardShortcut(.defaultAction)
+        .buttonStyle(.borderedProminent)
+        .keyboardShortcut(.return, modifiers: .command)
+        .help("Save snippet (⌘↩)")
         .disabled(!canSave)
       }
     }

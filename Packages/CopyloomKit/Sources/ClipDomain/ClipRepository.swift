@@ -140,6 +140,7 @@ extension ClipRepository {
   public func recordOCRAttempt(clipID: UUID, at date: Date) async throws -> Int { 0 }
   public func rebuildSearchIndex() async throws {}
 
+  @discardableResult
   public func createSnippet(
     title: String, keyword: String?, body: String, isCode: Bool, at date: Date
   ) async throws -> Snippet {
@@ -148,6 +149,7 @@ extension ClipRepository {
       createdAt: date, updatedAt: date)
   }
 
+  @discardableResult
   public func updateSnippet(
     id: UUID, title: String, keyword: String?, body: String, isCode: Bool, at date: Date
   ) async throws -> Snippet {

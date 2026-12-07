@@ -19,9 +19,11 @@ struct InspectorView: View {
   let model: LibraryModel
   let highlightTerms: [String]
   let minuteClock: MinuteClock
-  var onSaveAsSnippet: ((ClipSummary) -> Void)? = nil
-  var onEditSnippet: ((Snippet) -> Void)? = nil
+  var onSaveAsSnippet: (@MainActor (ClipSummary) -> Void)? = nil
+  var onEditSnippet: (@MainActor (Snippet) -> Void)? = nil
+  var onDeleteSnippet: (@MainActor (Snippet) -> Void)? = nil
   @State private var copyError = false
+  @State private var snippetCopyError: String?
   /// Identity of the clip whose async inspector state below is populated.
   /// Gating reads on `loadedClipID == clip.id` prevents flashing a prior clip's
   /// code, thumbnail, image, or OCR text on selection changes.
@@ -707,6 +709,7 @@ struct InspectorView: View {
           Label("Save as Snippet", systemImage: "text.insert")
         }
         .buttonStyle(.borderless)
+        .disabled(clip.text.utf8.count > Snippet.maxBodyBytes)
       }
       Spacer()
       Button(role: .destructive) {
@@ -758,6 +761,11 @@ struct InspectorView: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
           }
+          if Self.isTruncated(snippet.body) {
+            Text("Showing the first 20,000 characters. Copy uses the full template.")
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
           if !tokens.isEmpty {
             Text("Expands \(tokens.joined(separator: ", ")) on paste or copy.")
               .font(.caption)
@@ -791,17 +799,8 @@ struct InspectorView: View {
         }
 
         HStack(spacing: 10) {
-          Button {
-            let rendered = model.renderSnippet(snippet)
-            guard !rendered.isEmpty else { return }
-            copyInline(rendered, tag: "snippet-copy")
-          } label: {
-            Label(
-              copiedTag == "snippet-copy" ? "Copied" : "Copy",
-              systemImage: copiedTag == "snippet-copy" ? "checkmark" : "doc.on.doc"
-            )
-          }
-          .buttonStyle(.bordered)
+          snippetCopyButton(
+            for: snippet, prominent: !(model.acceptsDelivery && model.pasteTargetName != nil))
           if let onEditSnippet {
             Button {
               onEditSnippet(snippet)
@@ -812,7 +811,11 @@ struct InspectorView: View {
           }
           Spacer()
           Button(role: .destructive) {
-            Task { await model.deleteSnippet(id: snippet.id) }
+            if let onDeleteSnippet {
+              onDeleteSnippet(snippet)
+            } else {
+              Task { await model.deleteSnippet(id: snippet.id) }
+            }
           } label: {
             Label("Delete", systemImage: "trash")
           }
@@ -820,14 +823,46 @@ struct InspectorView: View {
           .foregroundStyle(.red.opacity(0.85))
         }
 
-        if copyError {
-          Text("Copy failed.")
+        if let message = snippetCopyError ?? (copyError ? "Copy failed." : nil) {
+          Text(message)
             .font(.caption)
             .foregroundStyle(.red)
         }
       }
       .padding(20)
       .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .task(id: snippet.id) {
+      copiedTag = nil
+      copyError = false
+      snippetCopyError = nil
+    }
+  }
+
+  @ViewBuilder
+  private func snippetCopyButton(for snippet: Snippet, prominent: Bool) -> some View {
+    let button = Button {
+      let result = model.renderSnippet(snippet)
+      switch result {
+      case .rendered(let text):
+        snippetCopyError = nil
+        copyInline(text, tag: "snippet-copy")
+        if !copyError {
+          Task { await model.recordSnippetUse(id: snippet.id) }
+        }
+      case .empty, .protectedClipboard, .outputTooLarge:
+        snippetCopyError = LibraryModel.renderFailureMessage(for: result)
+      }
+    } label: {
+      Label(
+        copiedTag == "snippet-copy" ? "Copied" : "Copy",
+        systemImage: copiedTag == "snippet-copy" ? "checkmark" : "doc.on.doc"
+      )
+    }
+    if prominent {
+      button.buttonStyle(.borderedProminent)
+    } else {
+      button.buttonStyle(.bordered)
     }
   }
 

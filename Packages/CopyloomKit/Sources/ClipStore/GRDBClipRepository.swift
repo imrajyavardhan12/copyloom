@@ -1015,12 +1015,17 @@ struct GRDBClipRepository: ClipRepository, Sendable {
   ) throws -> (title: String, keyword: String?, body: String) {
     let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalizedKeyword = Snippet.normalizeKeyword(keyword)
-    guard !trimmedTitle.isEmpty,
-      !body.isEmpty,
-      body.utf8.count <= Snippet.maxBodyBytes,
-      (normalizedKeyword?.count ?? 0) <= Snippet.maxKeywordLength
-    else {
-      throw SnippetError.invalid
+    guard !trimmedTitle.isEmpty, !body.isEmpty else {
+      throw SnippetError.emptyTitleOrBody
+    }
+    guard trimmedTitle.count <= Snippet.maxTitleLength else {
+      throw SnippetError.titleTooLong
+    }
+    guard body.utf8.count <= Snippet.maxBodyBytes else {
+      throw SnippetError.bodyTooLarge
+    }
+    guard (normalizedKeyword?.utf8.count ?? 0) <= Snippet.maxKeywordLength else {
+      throw SnippetError.keywordTooLong
     }
     return (trimmedTitle, normalizedKeyword, body)
   }
