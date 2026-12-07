@@ -16,9 +16,6 @@ public enum ClipStoreError: Error, Equatable, Sendable {
   case corruptSourceProvenance(Int)
   case clipNotFound(UUID)
   case collectionNotFound(UUID)
-  case snippetNotFound(UUID)
-  case invalidSnippet
-  case duplicateSnippetKeyword
   case missingSavedClip
   case missingStoredRepresentation
 }
@@ -884,7 +881,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
     } catch let error as DatabaseError
       where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE
     {
-      throw ClipStoreError.duplicateSnippetKeyword
+      throw SnippetError.duplicateKeyword
     }
     return Snippet(
       id: id,
@@ -914,7 +911,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
             arguments: [uuidString]
           )
         else {
-          throw ClipStoreError.snippetNotFound(id)
+          throw SnippetError.notFound(id)
         }
         try database.execute(
           sql: """
@@ -949,7 +946,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
     } catch let error as DatabaseError
       where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE
     {
-      throw ClipStoreError.duplicateSnippetKeyword
+      throw SnippetError.duplicateKeyword
     }
   }
 
@@ -1023,7 +1020,7 @@ struct GRDBClipRepository: ClipRepository, Sendable {
       body.utf8.count <= Snippet.maxBodyBytes,
       (normalizedKeyword?.count ?? 0) <= Snippet.maxKeywordLength
     else {
-      throw ClipStoreError.invalidSnippet
+      throw SnippetError.invalid
     }
     return (trimmedTitle, normalizedKeyword, body)
   }

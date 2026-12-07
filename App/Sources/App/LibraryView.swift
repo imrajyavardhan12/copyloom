@@ -196,6 +196,7 @@ struct LibraryView: View {
         Task {
           switch target {
           case .section(let section): await model.select(section: section)
+          case .snippets: await model.selectSnippets()
           case .collection(let id): await model.selectCollection(id: id)
           case .smart(let id): await model.selectSmart(id: id)
           }

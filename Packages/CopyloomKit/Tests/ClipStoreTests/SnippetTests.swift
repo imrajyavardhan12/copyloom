@@ -58,7 +58,7 @@ struct SnippetTests {
     #expect(first.keyword == ";su")
 
     // Case-insensitive duplicate keyword fails cleanly; multiple nil keywords succeed.
-    await #expect(throws: ClipStoreError.duplicateSnippetKeyword) {
+    await #expect(throws: SnippetError.duplicateKeyword) {
       try await repo.createSnippet(
         title: "Dup", keyword: ";SU", body: "x", isCode: false, at: t1)
     }
@@ -92,10 +92,10 @@ struct SnippetTests {
     #expect(try await repo.listSnippets().count == 2)
 
     // Invalid empty title/body rejected.
-    await #expect(throws: ClipStoreError.invalidSnippet) {
+    await #expect(throws: SnippetError.invalid) {
       try await repo.createSnippet(title: "   ", keyword: nil, body: "ok", isCode: false, at: t2)
     }
-    await #expect(throws: ClipStoreError.invalidSnippet) {
+    await #expect(throws: SnippetError.invalid) {
       try await repo.createSnippet(title: "Title", keyword: nil, body: "", isCode: false, at: t2)
     }
   }

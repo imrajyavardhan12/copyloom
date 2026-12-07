@@ -71,6 +71,7 @@ public enum LibraryDensity: String, CaseIterable, Sendable {
 /// not combine into them.
 public enum LibraryTarget: Hashable, Sendable {
   case section(LibrarySection)
+  case snippets
   case collection(UUID)
   case smart(UUID)
 }
@@ -235,6 +236,11 @@ public final class LibraryModel {
   public private(set) var errorMessage: String?
   public private(set) var collections: [ClipCollection] = []
   public private(set) var smartQueries: [SavedQuery] = []
+  public private(set) var snippets: [Snippet] = []
+  public private(set) var filteredSnippets: [Snippet] = []
+  public private(set) var isShowingSnippets = false
+  public private(set) var selectedSnippetID: UUID?
+  public private(set) var snippetFormError: String?
   public private(set) var activeCollectionID: UUID?
   public private(set) var activeSmartQueryID: UUID?
   private var transformSession: TransformSession?
@@ -261,6 +267,7 @@ public final class LibraryModel {
   @ObservationIgnored private let transformRegistry: TransformRegistry
   @ObservationIgnored private let transformOutputKind: @Sendable (String) -> ClipKind?
   @ObservationIgnored private let makeID: @Sendable () -> UUID
+  @ObservationIgnored private let clipboardText: @MainActor @Sendable () -> String?
   @ObservationIgnored private let ocrRefreshWait: @Sendable () async throws -> Void
   @ObservationIgnored private let libraryExporter:
     (@Sendable (URL) async throws -> LibraryExportSummary)?
@@ -310,6 +317,7 @@ public final class LibraryModel {
     transforms: TransformRegistry = .builtIn,
     transformOutputKind: @escaping @Sendable (String) -> ClipKind? = { _ in nil },
     makeID: @escaping @Sendable () -> UUID = { UUID() },
+    clipboardText: @escaping @MainActor @Sendable () -> String? = { nil },
     libraryExporter: (@Sendable (URL) async throws -> LibraryExportSummary)? = nil,
     libraryImportPlanner: ImportAction? = nil,
     libraryImporter: ImportAction? = nil,
@@ -324,6 +332,7 @@ public final class LibraryModel {
     self.transformRegistry = transforms
     self.transformOutputKind = transformOutputKind
     self.makeID = makeID
+    self.clipboardText = clipboardText
     self.repository = repository
     self.parser = parser
     self.now = now
@@ -349,14 +358,37 @@ public final class LibraryModel {
     return items.first(where: { $0.id == selectedID })
   }
 
+  public var selectedSnippet: Snippet? {
+    guard let selectedSnippetID else { return nil }
+    return filteredSnippets.first(where: { $0.id == selectedSnippetID })
+  }
+
   public func select(section: LibrarySection) async {
     await commitPendingDelete()
     cancelPendingQuery()
     self.section = section
+    isShowingSnippets = false
+    selectedSnippetID = nil
     activeCollectionID = nil
     activeSmartQueryID = nil
     selectedID = nil
     await refresh()
+  }
+
+  public func selectSnippets() async {
+    await commitPendingDelete()
+    cancelPendingQuery()
+    isShowingSnippets = true
+    activeCollectionID = nil
+    activeSmartQueryID = nil
+    selectedID = nil
+    isShowingUnfilteredHistory = false
+    await refreshSnippets()
+  }
+
+  public func selectSnippet(id: UUID?) {
+    selectedSnippetID = id
+    deliveryError = nil
   }
 
   /// Cycles through static library sections (`⌘[` / `⌘]`).
@@ -368,6 +400,7 @@ public final class LibraryModel {
   }
 
   public var title: String {
+    if isShowingSnippets { return "Snippets" }
     if let activeCollectionID {
       return collections.first(where: { $0.id == activeCollectionID })?.name
         ?? "Collection"
@@ -382,6 +415,8 @@ public final class LibraryModel {
   public func selectCollection(id: UUID) async {
     await commitPendingDelete()
     cancelPendingQuery()
+    isShowingSnippets = false
+    selectedSnippetID = nil
     activeCollectionID = id
     activeSmartQueryID = nil
     selectedID = nil
@@ -391,10 +426,134 @@ public final class LibraryModel {
   public func selectSmart(id: UUID) async {
     await commitPendingDelete()
     cancelPendingQuery()
+    isShowingSnippets = false
+    selectedSnippetID = nil
     activeSmartQueryID = id
     activeCollectionID = nil
     selectedID = nil
     await runSmartListing(id: id)
+  }
+
+  public func refreshSnippets() async {
+    let generation = advanceGeneration()
+    isLoading = true
+    errorMessage = nil
+    do {
+      let loaded = try await repository.listSnippets()
+      guard generation == requestGeneration else { return }
+      snippets = loaded
+      applySnippetFilter(requestedQuery ?? "")
+    } catch {
+      guard generation == requestGeneration else { return }
+      snippets = []
+      filteredSnippets = []
+      selectedSnippetID = nil
+      errorMessage = "Unable to load snippets"
+    }
+    guard generation == requestGeneration else { return }
+    finishLoading()
+  }
+
+  @discardableResult
+  public func createSnippet(
+    title: String, keyword: String?, body: String, isCode: Bool
+  ) async -> Bool {
+    snippetFormError = nil
+    do {
+      let created = try await repository.createSnippet(
+        title: title, keyword: keyword, body: body, isCode: isCode, at: now())
+      await refreshSnippets()
+      if isShowingSnippets { selectedSnippetID = created.id }
+      return true
+    } catch {
+      snippetFormError = Self.snippetErrorMessage(for: error)
+      return false
+    }
+  }
+
+  @discardableResult
+  public func updateSnippet(
+    id: UUID, title: String, keyword: String?, body: String, isCode: Bool
+  ) async -> Bool {
+    snippetFormError = nil
+    do {
+      let updated = try await repository.updateSnippet(
+        id: id, title: title, keyword: keyword, body: body, isCode: isCode, at: now())
+      await refreshSnippets()
+      if isShowingSnippets { selectedSnippetID = updated.id }
+      return true
+    } catch {
+      snippetFormError = Self.snippetErrorMessage(for: error)
+      return false
+    }
+  }
+
+  public func deleteSnippet(id: UUID) async {
+    let previousIndex = filteredSnippets.firstIndex(where: { $0.id == id })
+    do {
+      try await repository.deleteSnippet(id: id)
+      snippets.removeAll(where: { $0.id == id })
+      filteredSnippets.removeAll(where: { $0.id == id })
+      if selectedSnippetID == id {
+        selectedSnippetID =
+          acceptsDelivery && !filteredSnippets.isEmpty
+          ? filteredSnippets[min(previousIndex ?? 0, filteredSnippets.count - 1)].id : nil
+      }
+      errorMessage = nil
+    } catch {
+      errorMessage = "Unable to delete the snippet"
+    }
+  }
+
+  public func clearSnippetFormError() {
+    snippetFormError = nil
+  }
+
+  /// Renders a snippet's dynamic tokens. Only reads the live clipboard when
+  /// the template actually contains `{{clipboard}}`.
+  public func renderSnippet(_ snippet: Snippet) -> String {
+    let liveClipboard =
+      SnippetRenderer.containsClipboardToken(snippet.body) ? clipboardText() : nil
+    return SnippetRenderer.render(
+      snippet.body,
+      context: SnippetRenderContext(
+        now: now(), calendar: calendar, clipboardText: liveClipboard, makeUUID: makeID)
+    )
+  }
+
+  private func applySnippetFilter(_ rawQuery: String) {
+    let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    let terms = trimmed.isEmpty ? [] : parser.highlightTerms(from: trimmed)
+    if terms.isEmpty {
+      filteredSnippets = snippets
+      isShowingSearchResults = false
+      settledHighlightTerms = []
+    } else {
+      filteredSnippets = snippets.filter { snippet in
+        terms.allSatisfy { term in
+          snippet.title.localizedStandardContains(term)
+            || (snippet.keyword?.localizedStandardContains(term) ?? false)
+            || snippet.body.localizedStandardContains(term)
+        }
+      }
+      isShowingSearchResults = true
+      settledHighlightTerms = terms
+    }
+    if let selectedSnippetID, !filteredSnippets.contains(where: { $0.id == selectedSnippetID }) {
+      self.selectedSnippetID = nil
+    }
+    if acceptsDelivery, self.selectedSnippetID == nil {
+      self.selectedSnippetID = filteredSnippets.first?.id
+    }
+  }
+
+  private static func snippetErrorMessage(for error: Error) -> String {
+    switch error as? SnippetError {
+    case .duplicateKeyword: "That keyword is already used by another snippet"
+    case .invalid: "Enter a title and snippet text"
+    case .notFound: "That snippet no longer exists"
+    case nil: "Unable to save the snippet"
+    }
   }
 
   public func refreshCollections() async {
@@ -548,6 +707,13 @@ public final class LibraryModel {
   }
 
   public func search(_ input: String) async {
+    if isShowingSnippets {
+      _ = advanceGeneration()
+      errorMessage = nil
+      applySnippetFilter(input)
+      finishLoading()
+      return
+    }
     let generation = advanceGeneration()
     isLoading = true
     await commitPendingDelete()
@@ -612,11 +778,14 @@ public final class LibraryModel {
   @discardableResult
   public func summon() -> Task<Void, Never> {
     let canReuseVisibleHistory =
-      isShowingUnfilteredHistory
+      !isShowingSnippets
+      && isShowingUnfilteredHistory
       && queryDebounce == nil
       && !isLoading
       && !items.isEmpty
     section = .history
+    isShowingSnippets = false
+    selectedSnippetID = nil
     activeCollectionID = nil
     activeSmartQueryID = nil
     // A load still running from the last session is now stale.
@@ -697,7 +866,7 @@ public final class LibraryModel {
       pickEnded()
     }
     await waitUntilSettled()
-    return selectedID
+    return isShowingSnippets ? nil : selectedID
   }
 
   private func scheduleQuery() {
@@ -764,7 +933,16 @@ public final class LibraryModel {
   }
 
   public func moveSelection(by offset: Int) {
-    guard !isLoading, !items.isEmpty else { return }
+    guard !isLoading else { return }
+    if isShowingSnippets {
+      guard !filteredSnippets.isEmpty else { return }
+      let current =
+        filteredSnippets.firstIndex(where: { $0.id == selectedSnippetID }) ?? (offset > 0 ? -1 : 0)
+      selectSnippet(
+        id: filteredSnippets[min(max(current + offset, 0), filteredSnippets.count - 1)].id)
+      return
+    }
+    guard !items.isEmpty else { return }
     let current = items.firstIndex(where: { $0.id == selectedID }) ?? (offset > 0 ? -1 : 0)
     select(id: items[min(max(current + offset, 0), items.count - 1)].id)
   }
@@ -773,20 +951,30 @@ public final class LibraryModel {
   /// exist does nothing.
   public func activate(index: Int) async {
     await deliver(mode: .primary) {
+      if isShowingSnippets {
+        guard filteredSnippets.indices.contains(index) else { return nil }
+        selectedSnippetID = filteredSnippets[index].id
+        return .snippet(filteredSnippets[index])
+      }
       guard items.indices.contains(index) else { return nil }
       selectedID = items[index].id
-      return items[index]
+      return .clip(items[index])
     }
   }
 
   public func activateSelected(mode: ClipDeliveryMode = .primary) async {
-    await deliver(mode: mode) { selectedClip }
+    await deliver(mode: mode) {
+      if isShowingSnippets {
+        return selectedSnippet.map(DeliverablePayload.snippet)
+      }
+      return selectedClip.map(DeliverablePayload.clip)
+    }
   }
 
   /// Marks the delivery in progress before waiting for the list to settle,
-  /// so Escape and a new summon wait for it too; then picks the clip from
-  /// those results. No clip (no matches, no such row): nothing is written.
-  private func deliver(mode: ClipDeliveryMode, pick: () -> ClipSummary?) async {
+  /// so Escape and a new summon wait for it too; then picks the clip or
+  /// rendered snippet from those results.
+  private func deliver(mode: ClipDeliveryMode, pick: () -> DeliverablePayload?) async {
     guard delivery != nil, !isDelivering else { return }
     isDelivering = true
     handBack = .allowed
@@ -795,16 +983,43 @@ public final class LibraryModel {
       pickEnded()
     }
     await waitUntilSettled()
-    guard let delivery, let clip = pick() else { return }
+    guard let delivery, let payload = pick() else { return }
     deliveryError = nil
+    let clipToDeliver: ClipSummary
+    switch payload {
+    case .clip(let clip):
+      clipToDeliver = clip
+    case .snippet(let snippet):
+      let rendered = renderSnippet(snippet)
+      guard !rendered.isEmpty else {
+        deliveryError = "Nothing to paste from this snippet"
+        return
+      }
+      clipToDeliver = ClipSummary(
+        id: snippet.id,
+        kind: snippet.isCode ? .code : .text,
+        text: rendered,
+        createdAt: snippet.createdAt,
+        lastSeenAt: now(),
+        copyCount: 1,
+        isPinned: false,
+        isFavorite: false,
+        source: nil
+      )
+    }
     do {
-      try await delivery.deliver(clip, mode: mode)
+      try await delivery.deliver(clipToDeliver, mode: mode)
     } catch {
       // Nothing was written (a missing image file, say): no use, stay open.
       deliveryError = "Unable to deliver the selected clip"
       return
     }
-    try? await repository.recordUse(id: clip.id, at: now())
+    switch payload {
+    case .clip(let clip):
+      try? await repository.recordUse(id: clip.id, at: now())
+    case .snippet(let snippet):
+      try? await repository.recordSnippetUse(id: snippet.id, at: now())
+    }
     if queryDeferred {
       queryDeferred = false
       requestedQuery = nil
@@ -1411,6 +1626,11 @@ public final class LibraryModel {
     finishLoading()
     return true
   }
+}
+
+private enum DeliverablePayload {
+  case clip(ClipSummary)
+  case snippet(Snippet)
 }
 
 private enum HandBackState {

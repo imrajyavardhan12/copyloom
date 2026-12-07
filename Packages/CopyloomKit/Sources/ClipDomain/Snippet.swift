@@ -1,5 +1,13 @@
 import Foundation
 
+/// Validation and storage failures for user-authored snippets. Fixed cases only
+/// so error handling never exposes snippet titles, keywords, or template text.
+public enum SnippetError: Error, Equatable, Sendable {
+  case invalid
+  case duplicateKeyword
+  case notFound(UUID)
+}
+
 /// A user-authored reusable text or code template (M4).
 ///
 /// Stored separately from captured clipboard history so snippets never expire

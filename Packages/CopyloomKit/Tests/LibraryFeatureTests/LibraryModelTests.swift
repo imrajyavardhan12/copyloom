@@ -825,6 +825,63 @@ struct LibraryModelTests {
     #expect(await surface.repository.deletedIDs() == [first.id])
   }
 
+  @Test("snippets support CRUD, search filtering, arrow navigation, and dynamic token delivery")
+  func snippetsWorkflowAndDelivery() async {
+    let repo = LibraryRepositorySpy(results: [summary(kind: .text, text: "history")])
+    let delivery = LibraryDeliverySpy()
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    let fixedDate = calendar.date(
+      from: DateComponents(year: 2026, month: 12, day: 7, hour: 8, minute: 30))!
+    var dismissed = false
+    let model = LibraryModel(
+      repository: repo,
+      now: { fixedDate },
+      calendar: calendar,
+      clipboardText: { "copied {{date}}" }
+    )
+    model.setDelivery(delivery) { _ in dismissed = true }
+
+    await model.selectSnippets()
+    #expect(model.isShowingSnippets)
+    #expect(model.title == "Snippets")
+
+    let createdFirst = await model.createSnippet(
+      title: "Standup", keyword: ";su", body: "Date {{date}} — {{clipboard}}", isCode: false)
+    let createdSecond = await model.createSnippet(
+      title: "SQL", keyword: nil, body: "SELECT 1;", isCode: true)
+    #expect(createdFirst && createdSecond)
+    #expect(model.filteredSnippets.count == 2)
+
+    // Duplicate keyword reports fixed form error without overwriting existing snippet.
+    let duplicate = await model.createSnippet(
+      title: "Dup", keyword: ";SU", body: "nope", isCode: false)
+    #expect(!duplicate)
+    #expect(model.snippetFormError == "That keyword is already used by another snippet")
+
+    // Arrow navigation moves selection within filtered snippets.
+    let initialSelected = model.selectedSnippetID
+    model.moveSelection(by: 1)
+    #expect(model.selectedSnippetID != initialSelected)
+
+    // Search filters snippets in place and highlights matching terms.
+    await model.search(";su")
+    #expect(model.filteredSnippets.count == 1)
+    #expect(model.isShowingSearchResults)
+    #expect(model.settledHighlightTerms == [";su"])
+
+    // Return renders placeholders once without recursively expanding clipboard text.
+    await model.activateSelected()
+    #expect(delivery.delivered.map(\.text) == ["Date 2026-12-07 — copied {{date}}"])
+    #expect(await repo.snippetUsedIDs() == [model.filteredSnippets[0].id])
+    #expect(dismissed)
+
+    // Summon always returns to clean History.
+    await model.summon().value
+    #expect(!model.isShowingSnippets)
+    #expect(model.section == .history)
+  }
+
   @Test(
     "Return right after typing delivers the typed query's result, never the old selection",
     arguments: [ClipDeliveryMode.primary, .copyOnly])
@@ -1204,6 +1261,8 @@ private actor LibraryRepositorySpy: ClipRepository {
   private var members: [UUID: Set<UUID>] = [:]
   private var tagMap: [UUID: Set<String>] = [:]
   private var saved: [SavedQuery]
+  private var snippets: [Snippet] = []
+  private var snippetUses: [UUID] = []
   private var tagged: [(UUID, String)] = []
   private var untagged: [(UUID, String)] = []
   private var collectionReads: [UUID] = []
@@ -1396,6 +1455,56 @@ private actor LibraryRepositorySpy: ClipRepository {
   }
 
   func listQueries() async throws -> [SavedQuery] { saved }
+
+  func createSnippet(
+    title: String, keyword: String?, body: String, isCode: Bool, at date: Date
+  ) async throws -> Snippet {
+    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalized = Snippet.normalizeKeyword(keyword)
+    guard !trimmedTitle.isEmpty, !body.isEmpty else { throw SnippetError.invalid }
+    if let normalized, snippets.contains(where: { $0.keyword == normalized }) {
+      throw SnippetError.duplicateKeyword
+    }
+    let snippet = Snippet(
+      id: UUID(), title: trimmedTitle, keyword: normalized, body: body, isCode: isCode,
+      createdAt: date, updatedAt: date)
+    snippets.insert(snippet, at: 0)
+    return snippet
+  }
+
+  func updateSnippet(
+    id: UUID, title: String, keyword: String?, body: String, isCode: Bool, at date: Date
+  ) async throws -> Snippet {
+    guard let index = snippets.firstIndex(where: { $0.id == id }) else {
+      throw SnippetError.notFound(id)
+    }
+    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalized = Snippet.normalizeKeyword(keyword)
+    guard !trimmedTitle.isEmpty, !body.isEmpty else { throw SnippetError.invalid }
+    if let normalized, snippets.contains(where: { $0.id != id && $0.keyword == normalized }) {
+      throw SnippetError.duplicateKeyword
+    }
+    let existing = snippets[index]
+    let updated = Snippet(
+      id: id, title: trimmedTitle, keyword: normalized, body: body, isCode: isCode,
+      useCount: existing.useCount, createdAt: existing.createdAt, updatedAt: date,
+      lastUsedAt: existing.lastUsedAt)
+    snippets[index] = updated
+    return updated
+  }
+
+  func deleteSnippet(id: UUID) async throws {
+    snippets.removeAll(where: { $0.id == id })
+  }
+
+  func listSnippets() async throws -> [Snippet] { snippets }
+
+  func recordSnippetUse(id: UUID, at date: Date) async throws {
+    snippetUses.append(id)
+  }
+
+  func snippetUsedIDs() -> [UUID] { snippetUses }
+
   func recordUse(id: UUID, at date: Date) async throws {
     uses.append(id)
   }
