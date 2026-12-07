@@ -16,6 +16,9 @@ public enum ClipStoreError: Error, Equatable, Sendable {
   case corruptSourceProvenance(Int)
   case clipNotFound(UUID)
   case collectionNotFound(UUID)
+  case snippetNotFound(UUID)
+  case invalidSnippet
+  case duplicateSnippetKeyword
   case missingSavedClip
   case missingStoredRepresentation
 }
@@ -849,6 +852,180 @@ struct GRDBClipRepository: ClipRepository, Sendable {
 
   func search(_ query: SearchQuery, limit: Int, offset: Int) async throws -> [ClipSummary] {
     try await fetch(query: query, limit: limit, offset: max(offset, 0))
+  }
+
+  // MARK: - Snippets (M4)
+
+  func createSnippet(
+    title: String, keyword: String?, body: String, isCode: Bool, at date: Date
+  ) async throws -> Snippet {
+    let validated = try Self.validateSnippet(title: title, keyword: keyword, body: body)
+    let id = UUID()
+    let milliseconds = date.millisecondsSince1970
+    do {
+      try await pool.write { database in
+        try database.execute(
+          sql: """
+            INSERT INTO snippets (
+                uuid, title, keyword, body, is_code, use_count, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+          arguments: [
+            id.uuidString.lowercased(),
+            validated.title,
+            validated.keyword,
+            validated.body,
+            isCode ? 1 : 0,
+            milliseconds,
+            milliseconds,
+          ]
+        )
+      }
+    } catch let error as DatabaseError
+      where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE
+    {
+      throw ClipStoreError.duplicateSnippetKeyword
+    }
+    return Snippet(
+      id: id,
+      title: validated.title,
+      keyword: validated.keyword,
+      body: validated.body,
+      isCode: isCode,
+      useCount: 0,
+      createdAt: date,
+      updatedAt: date,
+      lastUsedAt: nil
+    )
+  }
+
+  func updateSnippet(
+    id: UUID, title: String, keyword: String?, body: String, isCode: Bool, at date: Date
+  ) async throws -> Snippet {
+    let validated = try Self.validateSnippet(title: title, keyword: keyword, body: body)
+    let uuidString = id.uuidString.lowercased()
+    let milliseconds = date.millisecondsSince1970
+    do {
+      return try await pool.write { database in
+        guard
+          let existing = try Row.fetchOne(
+            database,
+            sql: "SELECT use_count, created_at, last_used_at FROM snippets WHERE uuid = ?",
+            arguments: [uuidString]
+          )
+        else {
+          throw ClipStoreError.snippetNotFound(id)
+        }
+        try database.execute(
+          sql: """
+            UPDATE snippets
+            SET title = ?, keyword = ?, body = ?, is_code = ?, updated_at = ?
+            WHERE uuid = ?
+            """,
+          arguments: [
+            validated.title,
+            validated.keyword,
+            validated.body,
+            isCode ? 1 : 0,
+            milliseconds,
+            uuidString,
+          ]
+        )
+        let useCount: Int = existing["use_count"]
+        let createdAt: Int64 = existing["created_at"]
+        let lastUsedAt: Int64? = existing["last_used_at"]
+        return Snippet(
+          id: id,
+          title: validated.title,
+          keyword: validated.keyword,
+          body: validated.body,
+          isCode: isCode,
+          useCount: useCount,
+          createdAt: Date(millisecondsSince1970: createdAt),
+          updatedAt: date,
+          lastUsedAt: lastUsedAt.map(Date.init(millisecondsSince1970:))
+        )
+      }
+    } catch let error as DatabaseError
+      where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE
+    {
+      throw ClipStoreError.duplicateSnippetKeyword
+    }
+  }
+
+  func deleteSnippet(id: UUID) async throws {
+    try await pool.write { database in
+      try database.execute(
+        sql: "DELETE FROM snippets WHERE uuid = ?",
+        arguments: [id.uuidString.lowercased()]
+      )
+    }
+  }
+
+  func listSnippets() async throws -> [Snippet] {
+    try await pool.read { database in
+      let rows = try Row.fetchAll(
+        database,
+        sql: """
+          SELECT uuid, title, keyword, body, is_code, use_count, created_at, updated_at, last_used_at
+          FROM snippets
+          ORDER BY COALESCE(last_used_at, updated_at) DESC, id DESC
+          """
+      )
+      return try rows.map { row in
+        let rawID: String = row["uuid"]
+        guard let snippetID = UUID(uuidString: rawID) else {
+          throw ClipStoreError.corruptClipIdentifier(rawID)
+        }
+        let title: String = row["title"]
+        let keyword: String? = row["keyword"]
+        let body: String = row["body"]
+        let isCode: Int = row["is_code"]
+        let useCount: Int = row["use_count"]
+        let created: Int64 = row["created_at"]
+        let updated: Int64 = row["updated_at"]
+        let lastUsed: Int64? = row["last_used_at"]
+        return Snippet(
+          id: snippetID,
+          title: title,
+          keyword: keyword,
+          body: body,
+          isCode: isCode != 0,
+          useCount: useCount,
+          createdAt: Date(millisecondsSince1970: created),
+          updatedAt: Date(millisecondsSince1970: updated),
+          lastUsedAt: lastUsed.map(Date.init(millisecondsSince1970:))
+        )
+      }
+    }
+  }
+
+  func recordSnippetUse(id: UUID, at date: Date) async throws {
+    try await pool.write { database in
+      try database.execute(
+        sql: """
+          UPDATE snippets
+          SET use_count = use_count + 1, last_used_at = ?
+          WHERE uuid = ?
+          """,
+        arguments: [date.millisecondsSince1970, id.uuidString.lowercased()]
+      )
+    }
+  }
+
+  private static func validateSnippet(
+    title: String, keyword: String?, body: String
+  ) throws -> (title: String, keyword: String?, body: String) {
+    let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedKeyword = Snippet.normalizeKeyword(keyword)
+    guard !trimmedTitle.isEmpty,
+      !body.isEmpty,
+      body.utf8.count <= Snippet.maxBodyBytes,
+      (normalizedKeyword?.count ?? 0) <= Snippet.maxKeywordLength
+    else {
+      throw ClipStoreError.invalidSnippet
+    }
+    return (trimmedTitle, normalizedKeyword, body)
   }
 
   // MARK: - Searchable OCR

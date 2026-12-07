@@ -111,6 +111,20 @@ public protocol ClipRepository: Sendable {
   /// Full FTS rebuild (`INSERT INTO clip_fts(clip_fts) VALUES('rebuild')`).
   /// Repair path and the bench-measured rebuild behind migration 006.
   func rebuildSearchIndex() async throws
+
+  // MARK: - Snippets (M4)
+
+  @discardableResult
+  func createSnippet(
+    title: String, keyword: String?, body: String, isCode: Bool, at date: Date
+  ) async throws -> Snippet
+  @discardableResult
+  func updateSnippet(
+    id: UUID, title: String, keyword: String?, body: String, isCode: Bool, at date: Date
+  ) async throws -> Snippet
+  func deleteSnippet(id: UUID) async throws
+  func listSnippets() async throws -> [Snippet]
+  func recordSnippetUse(id: UUID, at date: Date) async throws
 }
 
 // Default OCR behavior for in-memory fakes and spies: no jobs, no-ops.
@@ -125,6 +139,26 @@ extension ClipRepository {
   @discardableResult
   public func recordOCRAttempt(clipID: UUID, at date: Date) async throws -> Int { 0 }
   public func rebuildSearchIndex() async throws {}
+
+  public func createSnippet(
+    title: String, keyword: String?, body: String, isCode: Bool, at date: Date
+  ) async throws -> Snippet {
+    Snippet(
+      id: UUID(), title: title, keyword: keyword, body: body, isCode: isCode,
+      createdAt: date, updatedAt: date)
+  }
+
+  public func updateSnippet(
+    id: UUID, title: String, keyword: String?, body: String, isCode: Bool, at date: Date
+  ) async throws -> Snippet {
+    Snippet(
+      id: id, title: title, keyword: keyword, body: body, isCode: isCode,
+      createdAt: date, updatedAt: date)
+  }
+
+  public func deleteSnippet(id: UUID) async throws {}
+  public func listSnippets() async throws -> [Snippet] { [] }
+  public func recordSnippetUse(id: UUID, at date: Date) async throws {}
 }
 
 // Fail closed for fakes that do not model lookup: an unknown clip is never

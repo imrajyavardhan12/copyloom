@@ -272,6 +272,6 @@ struct ArchiveSourceTests {
 struct ArchiveSchemaVersionTests {
   @Test("the schema version recorded in exports is the migration count")
   func schemaVersion() {
-    #expect(AppDatabase.schemaVersion == 6)
+    #expect(AppDatabase.schemaVersion == 7)
   }
 }

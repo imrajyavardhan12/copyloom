@@ -292,6 +292,29 @@ enum Migrations {
         arguments: [nowMilliseconds]
       )
     }
+
+    // M4: reusable user-authored Snippets, stored separately from `clips` so
+    // retention sweeps never expire them and edits never mutate history.
+    migrator.registerMigration("007_snippets") { database in
+      try database.execute(
+        sql: """
+          CREATE TABLE snippets (
+              id INTEGER PRIMARY KEY,
+              uuid TEXT NOT NULL UNIQUE,
+              title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+              keyword TEXT,
+              body TEXT NOT NULL CHECK (length(body) > 0),
+              is_code INTEGER NOT NULL DEFAULT 0 CHECK (is_code IN (0, 1)),
+              use_count INTEGER NOT NULL DEFAULT 0 CHECK (use_count >= 0),
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              last_used_at INTEGER
+          );
+          CREATE UNIQUE INDEX snippets_unique_keyword
+              ON snippets(lower(keyword))
+              WHERE keyword IS NOT NULL AND length(trim(keyword)) > 0;
+          """)
+    }
     return migrator
   }
 }

@@ -30,6 +30,7 @@ struct AppDatabaseTests {
         "004_image_attachments",
         "005_organization",
         "006_ocr_search",
+        "007_snippets",
       ]
     )
   }
@@ -107,6 +108,7 @@ struct AppDatabaseTests {
         "004_image_attachments",
         "005_organization",
         "006_ocr_search",
+        "007_snippets",
       ]
     )
   }
@@ -144,8 +146,36 @@ struct AppDatabaseTests {
         "004_image_attachments",
         "005_organization",
         "006_ocr_search",
+        "007_snippets",
       ]
     )
+  }
+
+  @Test("migrates version six to snippets without losing clips")
+  func migratesVersionSixToSnippets() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let databaseURL = directory.appending(path: "copyloom.sqlite")
+
+    let versionSixPool = try DatabasePool(path: databaseURL.path)
+    try Migrations.makeMigrator().migrate(versionSixPool, upTo: "006_ocr_search")
+    try await versionSixPool.write { database in
+      try database.execute(
+        sql:
+          "INSERT INTO clips (uuid, kind, hash_version, dedupe_hash, representation_set_hash, byte_count, created_at, last_seen_at, copy_count) VALUES (?, 0, 1, randomblob(32), randomblob(32), 5, 1700000000000, 1700000000000, 1)",
+        arguments: [UUID().uuidString.lowercased()]
+      )
+    }
+    try versionSixPool.close()
+
+    let upgraded = try AppDatabase.open(at: databaseURL)
+    defer { try? upgraded.close() }
+    #expect(try await upgraded.repository.count() == 1)
+    let created = try await upgraded.repository.createSnippet(
+      title: "Signoff", keyword: ";sig", body: "Best,\nRVS", isCode: false, at: .now)
+    #expect(try await upgraded.repository.listSnippets().map(\.id) == [created.id])
   }
 
   @Test("does not replace a corrupt database when open fails") func preservesCorruptDatabase()
