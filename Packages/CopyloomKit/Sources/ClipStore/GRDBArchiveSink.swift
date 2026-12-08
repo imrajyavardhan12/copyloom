@@ -363,11 +363,11 @@ struct GRDBArchiveSink: ClipArchiveSink {
         }
       }
       for snippet in library.snippets {
-        let exists =
-          try Bool.fetchOne(
-            database, sql: "SELECT EXISTS(SELECT 1 FROM snippets WHERE uuid = ?)",
-            arguments: [snippet.uuid.uuidString.lowercased()]) ?? false
-        if exists { counts.snippetsExisting += 1 } else { counts.snippetsAdded += 1 }
+        if try Self.snippetExists(snippet.uuid, database: database) {
+          counts.snippetsExisting += 1
+        } else {
+          counts.snippetsAdded += 1
+        }
       }
       return counts
     }
@@ -448,12 +448,7 @@ struct GRDBArchiveSink: ClipArchiveSink {
       }
 
       for snippet in library.snippets {
-        let uuidString = snippet.uuid.uuidString.lowercased()
-        let exists =
-          try Bool.fetchOne(
-            database, sql: "SELECT EXISTS(SELECT 1 FROM snippets WHERE uuid = ?)",
-            arguments: [uuidString]) ?? false
-        if exists {
+        if try Self.snippetExists(snippet.uuid, database: database) {
           counts.snippetsExisting += 1
           continue
         }
@@ -462,7 +457,13 @@ struct GRDBArchiveSink: ClipArchiveSink {
           let taken =
             try Bool.fetchOne(
               database,
-              sql: "SELECT EXISTS(SELECT 1 FROM snippets WHERE lower(keyword) = lower(?))",
+              sql: """
+                SELECT EXISTS(
+                    SELECT 1 FROM snippets
+                    WHERE keyword IS NOT NULL AND length(trim(keyword)) > 0
+                      AND lower(keyword) = lower(?)
+                )
+                """,
               arguments: [candidate]) ?? false
           if taken { keyword = nil }
         }
@@ -473,14 +474,20 @@ struct GRDBArchiveSink: ClipArchiveSink {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
           arguments: [
-            uuidString, snippet.title, keyword, snippet.body, snippet.isCode ? 1 : 0,
-            snippet.useCount, snippet.createdAt.millisecondsSince1970,
+            snippet.uuid.uuidString.lowercased(), snippet.title, keyword, snippet.body,
+            snippet.isCode ? 1 : 0, snippet.useCount, snippet.createdAt.millisecondsSince1970,
             snippet.updatedAt.millisecondsSince1970, snippet.lastUsedAt?.millisecondsSince1970,
           ])
         counts.snippetsAdded += 1
       }
       return counts
     }
+  }
+
+  private static func snippetExists(_ uuid: UUID, database: Database) throws -> Bool {
+    try Bool.fetchOne(
+      database, sql: "SELECT EXISTS(SELECT 1 FROM snippets WHERE uuid = ?)",
+      arguments: [uuid.uuidString.lowercased()]) ?? false
   }
 
   private static func collectionRow(_ uuid: UUID, database: Database) throws

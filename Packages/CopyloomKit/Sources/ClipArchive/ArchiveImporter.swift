@@ -375,7 +375,8 @@ private enum Prepare {
 
   private static func trimmed(_ text: String, max: Int) -> String? {
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    return value.isEmpty || value.count > max ? nil : value
+    guard !value.isEmpty, value.count <= max, !value.utf8.contains(0) else { return nil }
+    return value
   }
 
   private static func collections(
@@ -481,30 +482,37 @@ private enum Prepare {
     for record in records {
       guard let title = trimmed(record.title, max: ImportBounds.maxSnippetTitleLength),
         !record.body.isEmpty,
+        !record.body.utf8.contains(0),
         record.body.utf8.count <= ImportBounds.maxSnippetBodyBytes,
         (0...ImportBounds.maxCounter).contains(record.useCount),
-        seenUUIDs.insert(record.uuid).inserted
+        !seenUUIDs.contains(record.uuid)
       else {
         rejected += 1
         continue
       }
-      var normalizedKeyword: String?
+      var trimmedKeyword: String?
       if let rawKeyword = record.keyword {
-        let candidate = rawKeyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let candidate = rawKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !candidate.isEmpty {
-          guard candidate.utf8.count <= ImportBounds.maxSnippetKeywordBytes else {
+          guard !candidate.utf8.contains(0),
+            candidate.lowercased().utf8.count <= ImportBounds.maxSnippetKeywordBytes
+          else {
             rejected += 1
             continue
           }
-          if seenKeywords.insert(candidate).inserted {
-            normalizedKeyword = candidate
-          }
+          trimmedKeyword = candidate
         }
       }
-      guard gates.acceptText(record.body) != nil, gates.acceptText(title) != nil else {
+      let keywordOK = trimmedKeyword.map { gates.acceptText($0) != nil } ?? true
+      guard gates.acceptText(record.body) != nil, gates.acceptText(title) != nil, keywordOK else {
         rejections.record(
           .refusedByPrivacyGate, line: 0, detail: "snippet refused by privacy rules")
         continue
+      }
+      seenUUIDs.insert(record.uuid)
+      let normalizedKeyword = trimmedKeyword.flatMap { candidate -> String? in
+        let lowered = candidate.lowercased()
+        return seenKeywords.insert(lowered).inserted ? lowered : nil
       }
       let createdAt = min(record.createdAt, now)
       let updatedAt = max(min(record.updatedAt, now), createdAt)

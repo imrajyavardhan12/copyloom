@@ -41,6 +41,9 @@ public struct ArchiveReader: Sendable {
     guard library.savedQueries.count == counts.savedQueries else {
       throw ArchiveError.countMismatch("savedQueries")
     }
+    guard library.snippets.count == counts.snippets else {
+      throw ArchiveError.countMismatch("snippets")
+    }
     return library
   }
 

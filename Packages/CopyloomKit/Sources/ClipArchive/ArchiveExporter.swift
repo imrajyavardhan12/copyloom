@@ -119,7 +119,8 @@ public struct ArchiveExporter: Sendable {
       var exportableSnippets: [SnippetRecord] = []
       exportableSnippets.reserveCapacity(library.snippets.count)
       for snippet in library.snippets {
-        if isExportable(snippet.body), isExportable(snippet.title) {
+        let keywordOK = snippet.keyword.map { $0.isEmpty || isExportable($0) } ?? true
+        if isExportable(snippet.body), isExportable(snippet.title), keywordOK {
           exportableSnippets.append(snippet)
         } else {
           skipped.sensitive += 1

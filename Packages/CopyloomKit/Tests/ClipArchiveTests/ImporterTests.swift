@@ -893,6 +893,10 @@ struct ImportLibraryTests {
     fixture.library = LibraryRecord(
       collections: [], tags: [], savedQueries: [],
       snippets: [
+        // Privacy-refused snippet with ";su" placed BEFORE the valid ";su" snippet must NOT poison seenKeywords.
+        SnippetRecord(
+          uuid: UUID(), title: "Refused Poison", keyword: ";su", body: "SECRET payload",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
         SnippetRecord(
           uuid: keepFirst, title: "  Standup  ", keyword: " ;SU ", body: "Date {{date}}",
           isCode: false, useCount: 3, createdAt: epoch, updatedAt: future, lastUsedAt: future),
@@ -907,7 +911,7 @@ struct ImportLibraryTests {
         SnippetRecord(
           uuid: dupID, title: "Two", keyword: nil, body: "ok2",
           isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
-        // Invalid entries rejected.
+        // Invalid entries rejected (including NUL bytes that break SQLite length/trim CHECKs).
         SnippetRecord(
           uuid: UUID(), title: "   ", keyword: nil, body: "ok",
           isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
@@ -915,17 +919,26 @@ struct ImportLibraryTests {
           uuid: UUID(), title: "Empty body", keyword: nil, body: "",
           isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
         SnippetRecord(
+          uuid: UUID(), title: "\u{0}nul-title", keyword: nil, body: "ok",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "Nul body", keyword: nil, body: "\u{0}nul-body",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "Nul kw", keyword: "\u{0}kw", body: "ok",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
           uuid: UUID(), title: "Neg use", keyword: nil, body: "ok",
           isCode: false, useCount: -1, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
         SnippetRecord(
           uuid: UUID(), title: "Long kw", keyword: String(repeating: "k", count: 65), body: "ok",
           isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
-        // Privacy-gated snippet body and title are refused into rejections.
-        SnippetRecord(
-          uuid: UUID(), title: "Safe", keyword: nil, body: "SECRET payload",
-          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        // Privacy-gated snippet title and keyword are refused into rejections.
         SnippetRecord(
           uuid: UUID(), title: "SECRET title", keyword: nil, body: "Safe body",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "Safe", keyword: "SECRET_KW", body: "Safe body",
           isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
       ])
     let archive = try fixture.build(in: scratch)
@@ -939,8 +952,60 @@ struct ImportLibraryTests {
     #expect(applied[0].updatedAt == now)
     #expect(applied[0].lastUsedAt == now)
     #expect(applied[1].keyword == nil)
-    #expect(report.libraryEntriesRejected == 5)
-    #expect(report.rejections.count(.refusedByPrivacyGate) == 2)
+    #expect(report.libraryEntriesRejected == 8)
+    #expect(report.rejections.count(.refusedByPrivacyGate) == 3)
+
+    // Mismatched counts.snippets throws ArchiveError.countMismatch("snippets").
+    let badScratch = try Scratch()
+    let badDir = badScratch.root.appending(path: "bad-snippets-count", directoryHint: .isDirectory)
+    try FileManager.default.copyItem(at: archive.root, to: badDir)
+    let manifestURL = badDir.appending(path: "manifest.json")
+    var tampered = try ArchiveCoding.decoder().decode(
+      ArchiveManifest.self, from: Data(contentsOf: manifestURL))
+    tampered.counts.snippets = 0
+    try ArchiveCoding.encoder(pretty: true).encode(tampered).write(
+      to: manifestURL, options: .atomic)
+    let verifiedBad = try ArchiveVerifier().verify(at: badDir)
+    #expect(throws: ArchiveError.countMismatch("snippets")) {
+      _ = try ArchiveReader(archive: verifiedBad).library()
+    }
+
+    // End-to-end on-disk pre-M4 archive (no "snippets" in manifest.json or library.json).
+    let preM4Dir = badScratch.root.appending(path: "pre-m4-archive", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: preM4Dir, withIntermediateDirectories: true)
+    let clipsData = Data()
+    let libData = Data(#"{"collections":[],"tags":[],"savedQueries":[]}"#.utf8)
+    try clipsData.write(to: preM4Dir.appending(path: "clips.jsonl"))
+    try libData.write(to: preM4Dir.appending(path: "library.json"))
+    let clipsEntry = ArchiveManifest.FileEntry(
+      path: "clips.jsonl", bytes: 0, sha256: ArchiveHashing.sha256Hex(clipsData))
+    let libEntry = ArchiveManifest.FileEntry(
+      path: "library.json", bytes: libData.count, sha256: ArchiveHashing.sha256Hex(libData))
+    let digest = ArchiveManifest.digest(of: [clipsEntry, libEntry])
+    let preM4ManifestJSON = """
+      {
+        "format": "\(ArchiveFormat.identifier)",
+        "formatVersion": 1,
+        "createdAt": "2026-10-05T03:00:00.000Z",
+        "createdBy": { "app": "Copyloom", "appVersion": "0.1.0", "schemaVersion": 6 },
+        "counts": { "clips": 0, "attachments": 0, "collections": 0, "tags": 0, "savedQueries": 0 },
+        "skipped": { "sensitive": 0, "quarantinedImage": 0, "missingAttachment": 0 },
+        "files": [
+          { "path": "clips.jsonl", "bytes": 0, "sha256": "\(clipsEntry.sha256)" },
+          { "path": "library.json", "bytes": \(libEntry.bytes), "sha256": "\(libEntry.sha256)" }
+        ],
+        "archiveDigest": "\(digest)"
+      }
+      """
+    try Data(preM4ManifestJSON.utf8).write(to: preM4Dir.appending(path: "manifest.json"))
+    let verifiedPreM4 = try ArchiveVerifier().verify(at: preM4Dir)
+    let preM4Sink = FakeSink()
+    let preM4Plan = try await importer(preM4Sink).plan(
+      verifiedPreM4, retentionCutoff: nil, now: now)
+    let preM4Report = try await importer(preM4Sink).apply(
+      verifiedPreM4, retentionCutoff: nil, now: now)
+    #expect(preM4Plan == preM4Report)
+    #expect(preM4Report.library.snippetsAdded == 0)
   }
 }
 

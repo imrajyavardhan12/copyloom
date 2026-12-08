@@ -151,7 +151,8 @@ enum LibraryImportFlow {
     if summary.queriesAdded > 0 { parts.append(plural(summary.queriesAdded, "Smart Collection")) }
     var lines: [String] = []
     if !parts.isEmpty {
-      lines.append("Also adds " + parts.formatted(.list(type: .and)) + ".")
+      lines.append(
+        "Also adds " + parts.formatted(.list(type: .and).locale(Locale(identifier: "en_US"))) + ".")
     }
     if summary.queriesSkipped > 0 {
       lines.append(

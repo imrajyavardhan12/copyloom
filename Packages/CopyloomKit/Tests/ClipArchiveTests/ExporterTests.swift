@@ -270,12 +270,15 @@ struct ArchiveExporterTests {
         SnippetRecord(
           uuid: UUID(), title: "SECRET title", keyword: ";bad2", body: "harmless", isCode: false,
           useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "Leaked Keyword", keyword: "SECRET_KEY", body: "harmless",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
       ])
 
     let manifest = try await exporter(source).export(to: scratch.destination, now: epoch)
 
     #expect(manifest.counts.snippets == 1)
-    #expect(manifest.skipped.sensitive == 2)
+    #expect(manifest.skipped.sensitive == 3)
     let verified = try ArchiveVerifier().verify(at: scratch.destination)
     let library = try ArchiveReader(archive: verified).library()
     #expect(library.snippets.map(\.uuid) == [safeID])
