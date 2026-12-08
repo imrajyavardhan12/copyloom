@@ -113,13 +113,16 @@ public struct PreparedLibrary: Equatable, Sendable {
   public var collections: [CollectionRecord]
   public var tags: [TagRecord]
   public var savedQueries: [SavedQueryRecord]
+  public var snippets: [SnippetRecord]
 
   public init(
-    collections: [CollectionRecord], tags: [TagRecord], savedQueries: [SavedQueryRecord]
+    collections: [CollectionRecord], tags: [TagRecord], savedQueries: [SavedQueryRecord],
+    snippets: [SnippetRecord] = []
   ) {
     self.collections = collections
     self.tags = tags
     self.savedQueries = savedQueries
+    self.snippets = snippets
   }
 }
 
@@ -183,6 +186,8 @@ public struct LibraryCounts: Equatable, Sendable {
   public var queriesSkippedVersion = 0
   /// Clips newly placed in a collection (a re-import adds none).
   public var membershipsAdded = 0
+  public var snippetsAdded = 0
+  public var snippetsExisting = 0
 
   public init() {}
 }

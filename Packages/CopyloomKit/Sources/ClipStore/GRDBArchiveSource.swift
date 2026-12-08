@@ -231,7 +231,33 @@ struct GRDBArchiveSource: ClipArchiveSource {
           uuid: UUID(uuidString: row["uuid"] as String) ?? UUID(),
           name: row["name"], queryVersion: row["query_version"], queryText: row["query_text"])
       }
-      return LibraryRecord(collections: collections, tags: tags, savedQueries: queries)
+
+      let snippets = try Row.fetchAll(
+        database,
+        sql: """
+          SELECT uuid, title, keyword, body, is_code, use_count, created_at, updated_at, last_used_at
+          FROM snippets
+          ORDER BY created_at, id
+          """
+      ).map { row -> SnippetRecord in
+        guard let uuid = UUID(uuidString: row["uuid"] as String) else {
+          throw ArchiveSourceError.corruptRow
+        }
+        let lastUsed: Int64? = row["last_used_at"]
+        return SnippetRecord(
+          uuid: uuid,
+          title: row["title"],
+          keyword: row["keyword"],
+          body: row["body"],
+          isCode: (row["is_code"] as Int) != 0,
+          useCount: row["use_count"],
+          createdAt: Self.date(row["created_at"]),
+          updatedAt: Self.date(row["updated_at"]),
+          lastUsedAt: lastUsed.map(Self.date)
+        )
+      }
+      return LibraryRecord(
+        collections: collections, tags: tags, savedQueries: queries, snippets: snippets)
     }
   }
 

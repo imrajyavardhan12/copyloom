@@ -135,7 +135,7 @@ public final class ArchiveWriter {
       counts: ArchiveManifest.Counts(
         clips: clipCount, attachments: attachments.count,
         collections: library.collections.count, tags: library.tags.count,
-        savedQueries: library.savedQueries.count),
+        savedQueries: library.savedQueries.count, snippets: library.snippets.count),
       skipped: skipped, files: entries, archiveDigest: ArchiveManifest.digest(of: entries))
     try ArchiveCoding.encoder(pretty: true).encode(manifest)
       .write(to: partial.appending(path: "manifest.json"), options: [.atomic])

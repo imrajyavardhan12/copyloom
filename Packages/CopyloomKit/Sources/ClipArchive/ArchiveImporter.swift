@@ -79,7 +79,9 @@ public struct ArchiveImporter: Sendable {
     summary.unlistedFiles = archive.unlistedFiles.count
     summary.skippedAtExport = archive.manifest.skipped
 
-    let library = Prepare.library(try reader.library(), rejected: &summary.libraryEntriesRejected)
+    let library = Prepare.library(
+      try reader.library(), gates: gates, now: now,
+      rejected: &summary.libraryEntriesRejected, rejections: &summary.rejections)
     let referenced = Set(library.collections.flatMap(\.clipUuids))
 
     // Tags first: clip records carry only normalized names, so creating tags
@@ -237,6 +239,9 @@ enum ImportBounds {
   static let maxNameLength = 256
   static let maxBundleIDLength = 255
   static let maxQueryTextLength = 8_192
+  static let maxSnippetTitleLength = 256
+  static let maxSnippetBodyBytes = 256 * 1_024
+  static let maxSnippetKeywordBytes = 64
 }
 
 private enum Prepare {
@@ -356,11 +361,16 @@ private enum Prepare {
 
   // MARK: Library
 
-  static func library(_ library: LibraryRecord, rejected: inout Int) -> PreparedLibrary {
+  static func library(
+    _ library: LibraryRecord, gates: ImportGates, now: Date,
+    rejected: inout Int, rejections: inout ImportRejections
+  ) -> PreparedLibrary {
     PreparedLibrary(
       collections: collections(library.collections, rejected: &rejected),
       tags: tags(library.tags, rejected: &rejected),
-      savedQueries: queries(library.savedQueries, rejected: &rejected))
+      savedQueries: queries(library.savedQueries, rejected: &rejected),
+      snippets: snippets(
+        library.snippets, gates: gates, now: now, rejected: &rejected, rejections: &rejections))
   }
 
   private static func trimmed(_ text: String, max: Int) -> String? {
@@ -457,6 +467,59 @@ private enum Prepare {
       record.name = name
       record.queryText = text
       kept.append(record)
+    }
+    return kept
+  }
+
+  private static func snippets(
+    _ records: [SnippetRecord], gates: ImportGates, now: Date,
+    rejected: inout Int, rejections: inout ImportRejections
+  ) -> [SnippetRecord] {
+    var kept: [SnippetRecord] = []
+    var seenUUIDs = Set<UUID>()
+    var seenKeywords = Set<String>()
+    for record in records {
+      guard let title = trimmed(record.title, max: ImportBounds.maxSnippetTitleLength),
+        !record.body.isEmpty,
+        record.body.utf8.count <= ImportBounds.maxSnippetBodyBytes,
+        (0...ImportBounds.maxCounter).contains(record.useCount),
+        seenUUIDs.insert(record.uuid).inserted
+      else {
+        rejected += 1
+        continue
+      }
+      var normalizedKeyword: String?
+      if let rawKeyword = record.keyword {
+        let candidate = rawKeyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !candidate.isEmpty {
+          guard candidate.utf8.count <= ImportBounds.maxSnippetKeywordBytes else {
+            rejected += 1
+            continue
+          }
+          if seenKeywords.insert(candidate).inserted {
+            normalizedKeyword = candidate
+          }
+        }
+      }
+      guard gates.acceptText(record.body) != nil, gates.acceptText(title) != nil else {
+        rejections.record(
+          .refusedByPrivacyGate, line: 0, detail: "snippet refused by privacy rules")
+        continue
+      }
+      let createdAt = min(record.createdAt, now)
+      let updatedAt = max(min(record.updatedAt, now), createdAt)
+      kept.append(
+        SnippetRecord(
+          uuid: record.uuid,
+          title: title,
+          keyword: normalizedKeyword,
+          body: record.body,
+          isCode: record.isCode,
+          useCount: record.useCount,
+          createdAt: createdAt,
+          updatedAt: updatedAt,
+          lastUsedAt: record.lastUsedAt.map { min($0, now) }
+        ))
     }
     return kept
   }

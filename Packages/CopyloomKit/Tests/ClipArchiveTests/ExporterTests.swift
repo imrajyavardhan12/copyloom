@@ -252,4 +252,32 @@ struct ArchiveExporterTests {
     #expect(!encoded.contains("SECRET"))
     #expect(manifest.skipped.sensitive == 1)
   }
+
+  @Test("snippets are exported, counted, and screened by the text privacy gate")
+  func snippetsPrivacyGate() async throws {
+    let scratch = try Scratch()
+    let source = FakeSource()
+    let safeID = UUID()
+    source.library = LibraryRecord(
+      collections: [], tags: [], savedQueries: [],
+      snippets: [
+        SnippetRecord(
+          uuid: safeID, title: "Standup", keyword: ";su", body: "Date: {{date}}", isCode: false,
+          useCount: 2, createdAt: epoch, updatedAt: epoch, lastUsedAt: epoch),
+        SnippetRecord(
+          uuid: UUID(), title: "Leaked Body", keyword: ";bad", body: "SECRET token", isCode: false,
+          useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "SECRET title", keyword: ";bad2", body: "harmless", isCode: false,
+          useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+      ])
+
+    let manifest = try await exporter(source).export(to: scratch.destination, now: epoch)
+
+    #expect(manifest.counts.snippets == 1)
+    #expect(manifest.skipped.sensitive == 2)
+    let verified = try ArchiveVerifier().verify(at: scratch.destination)
+    let library = try ArchiveReader(archive: verified).library()
+    #expect(library.snippets.map(\.uuid) == [safeID])
+  }
 }

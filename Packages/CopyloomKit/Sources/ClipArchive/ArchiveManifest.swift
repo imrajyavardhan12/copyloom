@@ -22,13 +22,32 @@ public struct ArchiveManifest: Codable, Equatable, Sendable {
     public var collections: Int
     public var tags: Int
     public var savedQueries: Int
+    public var snippets: Int
 
-    public init(clips: Int, attachments: Int, collections: Int, tags: Int, savedQueries: Int) {
+    public init(
+      clips: Int, attachments: Int, collections: Int, tags: Int, savedQueries: Int,
+      snippets: Int = 0
+    ) {
       self.clips = clips
       self.attachments = attachments
       self.collections = collections
       self.tags = tags
       self.savedQueries = savedQueries
+      self.snippets = snippets
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case clips, attachments, collections, tags, savedQueries, snippets
+    }
+
+    public init(from decoder: any Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      clips = try container.decode(Int.self, forKey: .clips)
+      attachments = try container.decode(Int.self, forKey: .attachments)
+      collections = try container.decode(Int.self, forKey: .collections)
+      tags = try container.decode(Int.self, forKey: .tags)
+      savedQueries = try container.decode(Int.self, forKey: .savedQueries)
+      snippets = try container.decodeIfPresent(Int.self, forKey: .snippets) ?? 0
     }
   }
 

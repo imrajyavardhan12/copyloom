@@ -362,6 +362,13 @@ struct GRDBArchiveSink: ClipArchiveSink {
         case .new: counts.queriesAdded += 1
         }
       }
+      for snippet in library.snippets {
+        let exists =
+          try Bool.fetchOne(
+            database, sql: "SELECT EXISTS(SELECT 1 FROM snippets WHERE uuid = ?)",
+            arguments: [snippet.uuid.uuidString.lowercased()]) ?? false
+        if exists { counts.snippetsExisting += 1 } else { counts.snippetsAdded += 1 }
+      }
       return counts
     }
   }
@@ -438,6 +445,39 @@ struct GRDBArchiveSink: ClipArchiveSink {
             ])
           counts.queriesAdded += 1
         }
+      }
+
+      for snippet in library.snippets {
+        let uuidString = snippet.uuid.uuidString.lowercased()
+        let exists =
+          try Bool.fetchOne(
+            database, sql: "SELECT EXISTS(SELECT 1 FROM snippets WHERE uuid = ?)",
+            arguments: [uuidString]) ?? false
+        if exists {
+          counts.snippetsExisting += 1
+          continue
+        }
+        var keyword = snippet.keyword
+        if let candidate = keyword {
+          let taken =
+            try Bool.fetchOne(
+              database,
+              sql: "SELECT EXISTS(SELECT 1 FROM snippets WHERE lower(keyword) = lower(?))",
+              arguments: [candidate]) ?? false
+          if taken { keyword = nil }
+        }
+        try database.execute(
+          sql: """
+            INSERT INTO snippets (
+                uuid, title, keyword, body, is_code, use_count, created_at, updated_at, last_used_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+          arguments: [
+            uuidString, snippet.title, keyword, snippet.body, snippet.isCode ? 1 : 0,
+            snippet.useCount, snippet.createdAt.millisecondsSince1970,
+            snippet.updatedAt.millisecondsSince1970, snippet.lastUsedAt?.millisecondsSince1970,
+          ])
+        counts.snippetsAdded += 1
       }
       return counts
     }

@@ -136,21 +136,66 @@ public struct SavedQueryRecord: Codable, Equatable, Sendable {
   }
 }
 
+/// A reusable user-authored snippet template (M4). Stored separately from
+/// clips so retention sweeps never expire it.
+public struct SnippetRecord: Codable, Equatable, Sendable {
+  public var uuid: UUID
+  public var title: String
+  public var keyword: String?
+  public var body: String
+  public var isCode: Bool
+  public var useCount: Int
+  public var createdAt: Date
+  public var updatedAt: Date
+  public var lastUsedAt: Date?
+
+  public init(
+    uuid: UUID, title: String, keyword: String?, body: String, isCode: Bool, useCount: Int,
+    createdAt: Date, updatedAt: Date, lastUsedAt: Date?
+  ) {
+    self.uuid = uuid
+    self.title = title
+    self.keyword = keyword
+    self.body = body
+    self.isCode = isCode
+    self.useCount = useCount
+    self.createdAt = createdAt
+    self.updatedAt = updatedAt
+    self.lastUsedAt = lastUsedAt
+  }
+}
+
 /// `library.json`.
 public struct LibraryRecord: Codable, Equatable, Sendable {
   public var collections: [CollectionRecord]
   public var tags: [TagRecord]
   public var savedQueries: [SavedQueryRecord]
+  public var snippets: [SnippetRecord]
 
   public init(
-    collections: [CollectionRecord], tags: [TagRecord], savedQueries: [SavedQueryRecord]
+    collections: [CollectionRecord], tags: [TagRecord], savedQueries: [SavedQueryRecord],
+    snippets: [SnippetRecord] = []
   ) {
     self.collections = collections
     self.tags = tags
     self.savedQueries = savedQueries
+    self.snippets = snippets
   }
 
-  public static let empty = LibraryRecord(collections: [], tags: [], savedQueries: [])
+  private enum CodingKeys: String, CodingKey {
+    case collections, tags, savedQueries, snippets
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    collections = try container.decode([CollectionRecord].self, forKey: .collections)
+    tags = try container.decode([TagRecord].self, forKey: .tags)
+    savedQueries = try container.decode([SavedQueryRecord].self, forKey: .savedQueries)
+    snippets = try container.decodeIfPresent([SnippetRecord].self, forKey: .snippets) ?? []
+  }
+
+  public static let empty = LibraryRecord(
+    collections: [], tags: [], savedQueries: [], snippets: [])
 }
 
 /// A stored attachment as the writer reports it.

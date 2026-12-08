@@ -115,6 +115,17 @@ public struct ArchiveExporter: Sendable {
         library.collections[index].clipUuids = library.collections[index].clipUuids
           .filter(exported.contains)
       }
+      // Snippets pass the same text privacy gate as clips before leaving the app.
+      var exportableSnippets: [SnippetRecord] = []
+      exportableSnippets.reserveCapacity(library.snippets.count)
+      for snippet in library.snippets {
+        if isExportable(snippet.body), isExportable(snippet.title) {
+          exportableSnippets.append(snippet)
+        } else {
+          skipped.sensitive += 1
+        }
+      }
+      library.snippets = exportableSnippets
       return try writer.finish(
         library: library, createdBy: createdBy, skipped: skipped, now: now)
     } catch {

@@ -870,6 +870,78 @@ struct ImportLibraryTests {
     let mapped = try #require(sink.lastClipMap[taken])
     #expect(mapped != taken)
   }
+
+  @Test(
+    "snippets are validated, privacy-gated, keyword-deduped, and pre-M4 archives decode cleanly")
+  func snippetsValidationAndBackwardsCompatibility() async throws {
+    // Legacy v1 JSON lacking "snippets" must decode cleanly.
+    let legacyLibrary = try ArchiveCoding.decoder().decode(
+      LibraryRecord.self,
+      from: Data(#"{"collections":[],"tags":[],"savedQueries":[]}"#.utf8))
+    #expect(legacyLibrary.snippets.isEmpty)
+    let legacyCounts = try ArchiveCoding.decoder().decode(
+      ArchiveManifest.Counts.self,
+      from: Data(#"{"clips":1,"attachments":0,"collections":0,"tags":0,"savedQueries":0}"#.utf8))
+    #expect(legacyCounts.snippets == 0)
+
+    let scratch = try Scratch()
+    var fixture = Fixture()
+    let dupID = UUID()
+    let keepFirst = UUID()
+    let keepSecond = UUID()
+    let future = now.addingTimeInterval(86_400)
+    fixture.library = LibraryRecord(
+      collections: [], tags: [], savedQueries: [],
+      snippets: [
+        SnippetRecord(
+          uuid: keepFirst, title: "  Standup  ", keyword: " ;SU ", body: "Date {{date}}",
+          isCode: false, useCount: 3, createdAt: epoch, updatedAt: future, lastUsedAt: future),
+        // Colliding keyword inside the archive keeps its template with keyword cleared.
+        SnippetRecord(
+          uuid: keepSecond, title: "Second", keyword: ";su", body: "Other",
+          isCode: true, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        // Duplicate UUID rejected.
+        SnippetRecord(
+          uuid: dupID, title: "One", keyword: nil, body: "ok",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: dupID, title: "Two", keyword: nil, body: "ok2",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        // Invalid entries rejected.
+        SnippetRecord(
+          uuid: UUID(), title: "   ", keyword: nil, body: "ok",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "Empty body", keyword: nil, body: "",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "Neg use", keyword: nil, body: "ok",
+          isCode: false, useCount: -1, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "Long kw", keyword: String(repeating: "k", count: 65), body: "ok",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        // Privacy-gated snippet body and title are refused into rejections.
+        SnippetRecord(
+          uuid: UUID(), title: "Safe", keyword: nil, body: "SECRET payload",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+        SnippetRecord(
+          uuid: UUID(), title: "SECRET title", keyword: nil, body: "Safe body",
+          isCode: false, useCount: 0, createdAt: epoch, updatedAt: epoch, lastUsedAt: nil),
+      ])
+    let archive = try fixture.build(in: scratch)
+    let sink = FakeSink()
+
+    let report = try await importer(sink).apply(archive, retentionCutoff: nil, now: now)
+    let applied = try #require(sink.appliedLibrary).snippets
+    #expect(applied.map(\.uuid) == [keepFirst, keepSecond, dupID])
+    #expect(applied[0].title == "Standup")
+    #expect(applied[0].keyword == ";su")
+    #expect(applied[0].updatedAt == now)
+    #expect(applied[0].lastUsedAt == now)
+    #expect(applied[1].keyword == nil)
+    #expect(report.libraryEntriesRejected == 5)
+    #expect(report.rejections.count(.refusedByPrivacyGate) == 2)
+  }
 }
 
 // MARK: - Retention warning

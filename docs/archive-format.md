@@ -73,8 +73,8 @@ Written to `My Library.copyloom.partial/`, created exclusively (an existing one 
   "format": "io.github.imrajyavardhan12.copyloom.archive",
   "formatVersion": 1,
   "createdAt": "2026-10-05T03:00:00.000Z",
-  "createdBy": { "app": "Copyloom", "appVersion": "0.1.0", "schemaVersion": 6 },
-  "counts": { "clips": 1200, "attachments": 87, "collections": 4, "tags": 9, "savedQueries": 2 },
+  "createdBy": { "app": "Copyloom", "appVersion": "0.1.0", "schemaVersion": 7 },
+  "counts": { "clips": 1200, "attachments": 87, "collections": 4, "tags": 9, "savedQueries": 2, "snippets": 5 },
   "skipped": { "sensitive": 3, "quarantinedImage": 1, "missingAttachment": 0 },
   "files": [
     { "path": "clips.jsonl", "bytes": 482113, "sha256": "…" },
@@ -110,7 +110,9 @@ An image clip carries `{"uti":"public.png","attachment":"attachments/ab/cd/<sha>
 
 ### `library.json`
 
-Collections (`uuid`, `name`, `parentUuid`, `createdAt`, `updatedAt`, ordered `clipUuids`), tags (`name` plus the `normalized` form for validation), and saved queries (`uuid`, `name`, `queryVersion`, `queryText`). Membership is by clip UUID. No payload is duplicated.
+Collections (`uuid`, `name`, `parentUuid`, `createdAt`, `updatedAt`, ordered `clipUuids`), tags (`name` plus the `normalized` form for validation), saved queries (`uuid`, `name`, `queryVersion`, `queryText`), and optional `snippets` (`uuid`, `title`, `keyword`, `body`, `isCode`, `useCount`, `createdAt`, `updatedAt`, `lastUsedAt`, defaulting to `[]` in earlier v1 archives). Membership is by clip UUID. No payload is duplicated.
+
+Snippets pass the same text privacy gate as clips on both export and import. On import, snippets match by UUID (an existing snippet is left untouched so re-import is idempotent); if a new snippet's keyword collides with an existing local snippet or an earlier snippet in the archive, its template is still imported with `keyword: null` so neither existing keywords nor imported templates are lost.
 
 ## Export
 

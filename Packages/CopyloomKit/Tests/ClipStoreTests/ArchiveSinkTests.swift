@@ -659,6 +659,62 @@ struct ArchiveSinkTests {
       try Set(await interrupted.database.repository.recent(limit: 20).map(\.text))
         == Set(await whole.database.repository.recent(limit: 20).map(\.text)))
   }
+
+  @Test(
+    "snippets round-trip with exact plan parity, idempotence, and safe keyword collision handling")
+  func snippetsRoundTripAndKeywordCollision() async throws {
+    let source = try environment()
+    let fresh = try database(in: source.root, named: "fresh")
+    let colliding = try database(in: source.root, named: "colliding")
+    defer { cleanUp(source, fresh, colliding) }
+
+    let t0 = Self.epoch
+    let t1 = t0.addingTimeInterval(60)
+    let standup = try await source.database.repository.createSnippet(
+      title: "Standup", keyword: ";su", body: "Today: {{date}}", isCode: false, at: t0)
+    try await source.database.repository.recordSnippetUse(id: standup.id, at: t1)
+    let sql = try await source.database.repository.createSnippet(
+      title: "SQL", keyword: nil, body: "SELECT 1;", isCode: true, at: t0)
+
+    let archive = try await export(source)
+    #expect(archive.manifest.counts.snippets == 2)
+
+    // Fresh DB: plan == apply and fields survive verbatim.
+    let plan = try await importer(fresh).plan(archive, retentionCutoff: nil, now: Self.now)
+    let first = try await apply(archive, into: fresh)
+    #expect(plan.library.snippetsAdded == 2 && plan.library.snippetsExisting == 0)
+    #expect(first.library == plan.library)
+
+    let imported = try await fresh.database.repository.listSnippets()
+    #expect(imported.count == 2)
+    let importedStandup = try #require(imported.first { $0.id == standup.id })
+    #expect(importedStandup.title == "Standup")
+    #expect(importedStandup.keyword == ";su")
+    #expect(importedStandup.body == "Today: {{date}}")
+    #expect(importedStandup.useCount == 1)
+    #expect(importedStandup.lastUsedAt == t1)
+    let importedSQL = try #require(imported.first { $0.id == sql.id })
+    #expect(importedSQL.isCode && importedSQL.keyword == nil)
+
+    // Re-importing the exact same archive is a no-op.
+    let second = try await apply(archive, into: fresh)
+    #expect(second.library.snippetsAdded == 0 && second.library.snippetsExisting == 2)
+    #expect(try await fresh.database.repository.listSnippets().count == 2)
+
+    // Local keyword collision keeps the local keyword untouched and imports the template without keyword.
+    let local = try await colliding.database.repository.createSnippet(
+      title: "Local SU", keyword: ";su", body: "Local template", isCode: false, at: t0)
+    let merged = try await apply(archive, into: colliding)
+    #expect(merged.library.snippetsAdded == 2 && merged.library.snippetsExisting == 0)
+    let allColliding = try await colliding.database.repository.listSnippets()
+    #expect(allColliding.first { $0.id == local.id }?.keyword == ";su")
+    #expect(allColliding.first { $0.id == standup.id }?.keyword == nil)
+    #expect(allColliding.first { $0.id == standup.id }?.body == "Today: {{date}}")
+
+    // Re-importing after keyword clearing stays idempotent.
+    let mergedAgain = try await apply(archive, into: colliding)
+    #expect(mergedAgain.library.snippetsAdded == 0 && mergedAgain.library.snippetsExisting == 2)
+  }
 }
 
 private final class Counter: @unchecked Sendable {
