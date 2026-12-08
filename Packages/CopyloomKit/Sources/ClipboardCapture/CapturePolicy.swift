@@ -103,7 +103,9 @@ public struct CapturePolicy: Sendable {
     detector: any SensitiveContentDetecting = LocalSensitiveContentDetector(),
     maxBytes: Int = Snippet.maxBodyBytes
   ) -> SnippetClipboardRead {
+    let initialChangeCount = reader.changeCount
     let metadata = reader.metadata()
+    guard metadata.changeCount == initialChangeCount else { return .protected }
     guard metadata.accessState != .denied else { return .protected }
     let types = metadata.typeIdentifiers
     if protectedMarkerReason(in: types) != nil { return .protected }
@@ -111,7 +113,7 @@ public struct CapturePolicy: Sendable {
     if isIgnoredSource(metadata, ignoredBundleIdentifiers: ignored) { return .protected }
     guard types.contains(PasteboardTypeIdentifier.plainText) else { return .empty }
     guard let text = reader.readPlainText(), !text.isEmpty else { return .empty }
-    guard reader.changeCount == metadata.changeCount else { return .protected }
+    guard reader.changeCount == initialChangeCount else { return .protected }
     guard text.utf8.count <= maxBytes else { return .tooLarge }
     guard detector.inspect(text) == .safe else { return .protected }
     return .text(text)

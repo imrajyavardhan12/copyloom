@@ -296,6 +296,18 @@ struct ClassificationTests {
       policy.readSafeSnippetClipboard(from: imageOnly, ignoredBundleIdentifiers: ignored) == .empty)
     #expect(imageOnly.plainTextReadCount == 0)
 
+    // Pre-metadata changeCount drift fails closed without reading plain text.
+    let preMetadataDrift = SnippetPasteboardSpy(
+      initialChangeCount: 1,
+      metadata: PasteboardMetadata(
+        changeCount: 2, typeIdentifiers: [PasteboardTypeIdentifier.plainText]),
+      text: "should-not-read"
+    )
+    #expect(
+      policy.readSafeSnippetClipboard(from: preMetadataDrift, ignoredBundleIdentifiers: ignored)
+        == .protected)
+    #expect(preMetadataDrift.plainTextReadCount == 0)
+
     // Mid-read changeCount drift fails closed.
     let drifting = SnippetPasteboardSpy(
       metadata: PasteboardMetadata(
@@ -351,11 +363,16 @@ private final class SnippetPasteboardSpy: PasteboardReading {
   private(set) var plainTextReadCount = 0
   private(set) var changeCount: Int
 
-  init(metadata: PasteboardMetadata, text: String?, changeCountAfterRead: Int? = nil) {
+  init(
+    initialChangeCount: Int? = nil,
+    metadata: PasteboardMetadata,
+    text: String?,
+    changeCountAfterRead: Int? = nil
+  ) {
     self.snapshot = metadata
     self.text = text
     self.changeCountAfterRead = changeCountAfterRead
-    self.changeCount = metadata.changeCount
+    self.changeCount = initialChangeCount ?? metadata.changeCount
   }
 
   func metadata() -> PasteboardMetadata { snapshot }

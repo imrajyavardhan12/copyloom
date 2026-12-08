@@ -273,7 +273,9 @@ struct InspectorView: View {
     return cutoff < text.endIndex
   }
 
-  private func textCard(_ text: String, monospaced: Bool) -> some View {
+  private func textCard(
+    _ text: String, monospaced: Bool, truncationSubject: String = "text"
+  ) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       card {
         HighlightedText(text: String(text.prefix(Self.textPreviewLimit)), terms: highlightTerms)
@@ -282,7 +284,7 @@ struct InspectorView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
       }
       if Self.isTruncated(text) {
-        Text("Showing the first 20,000 characters. Copy uses the full text.")
+        Text("Showing the first 20,000 characters. Copy uses the full \(truncationSubject).")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
@@ -753,19 +755,7 @@ struct InspectorView: View {
         }
 
         VStack(alignment: .leading, spacing: 6) {
-          card {
-            HighlightedText(
-              text: String(snippet.body.prefix(Self.textPreviewLimit)), terms: highlightTerms
-            )
-            .font(.system(.body, design: snippet.isCode ? .monospaced : .default))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          }
-          if Self.isTruncated(snippet.body) {
-            Text("Showing the first 20,000 characters. Copy uses the full template.")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
+          textCard(snippet.body, monospaced: snippet.isCode, truncationSubject: "template")
           if !tokens.isEmpty {
             Text("Expands \(tokens.joined(separator: ", ")) on paste or copy.")
               .font(.caption)

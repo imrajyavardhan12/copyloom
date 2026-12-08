@@ -482,13 +482,13 @@ public final class LibraryModel {
     }
   }
 
-  private func saveSnippet(_ operation: () async throws -> Snippet) async -> Bool {
+  private func saveSnippet(_ operation: @MainActor () async throws -> Snippet) async -> Bool {
     snippetFormError = nil
     do {
       let saved = try await operation()
       if isShowingSnippets {
         await refreshSnippets()
-        if filteredSnippets.contains(where: { $0.id == saved.id }) {
+        if isShowingSnippets, filteredSnippets.contains(where: { $0.id == saved.id }) {
           selectedSnippetID = saved.id
         }
       }
@@ -501,8 +501,11 @@ public final class LibraryModel {
 
   public func recordSnippetUse(id: UUID) async {
     let usedAt = now()
-    try? await repository.recordSnippetUse(id: id, at: usedAt)
-    guard let index = snippets.firstIndex(where: { $0.id == id }) else { return }
+    let generation = requestGeneration
+    guard (try? await repository.recordSnippetUse(id: id, at: usedAt)) != nil else { return }
+    guard generation == requestGeneration,
+      let index = snippets.firstIndex(where: { $0.id == id })
+    else { return }
     let existing = snippets[index]
     let updated = Snippet(
       id: existing.id,
@@ -517,7 +520,7 @@ public final class LibraryModel {
     )
     snippets.remove(at: index)
     snippets.insert(updated, at: 0)
-    if isShowingSnippets {
+    if isShowingSnippets && !queryDeferred {
       applySnippetFilter(requestedQuery ?? "")
     }
   }
@@ -565,7 +568,7 @@ public final class LibraryModel {
   }
 
   private func applySnippetFilter(_ rawQuery: String) {
-    let terms = Self.snippetSearchTerms(from: rawQuery)
+    let terms = parser.highlightTerms(from: rawQuery, stripFilters: false)
     if terms.isEmpty {
       filteredSnippets = snippets
       isShowingSearchResults = false
@@ -587,30 +590,6 @@ public final class LibraryModel {
     if acceptsDelivery, self.selectedSnippetID == nil {
       self.selectedSnippetID = filteredSnippets.first?.id
     }
-  }
-
-  /// Splits snippet queries on whitespace while preserving `"quoted phrases"`,
-  /// leaving `key:value` text (such as `type:json` or `is:open`) searchable.
-  private static func snippetSearchTerms(from raw: String) -> [String] {
-    var terms: [String] = []
-    var current = ""
-    var inQuotes = false
-    for ch in raw {
-      if ch == "\"" {
-        inQuotes.toggle()
-        continue
-      }
-      if ch.isWhitespace && !inQuotes {
-        if !current.isEmpty {
-          terms.append(current)
-          current = ""
-        }
-      } else {
-        current.append(ch)
-      }
-    }
-    if !current.isEmpty { terms.append(current) }
-    return terms
   }
 
   private static func snippetErrorMessage(for error: Error) -> String {
@@ -822,6 +801,10 @@ public final class LibraryModel {
 
   public func clearDeliveryError() {
     deliveryError = nil
+  }
+
+  public func reportDeliveryError(_ message: String) {
+    deliveryError = message
   }
 
   // MARK: - Clipboard surface (ADR 0009 trial)

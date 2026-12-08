@@ -605,9 +605,19 @@ struct LibraryView: View {
   }
 
   private func copySnippet(_ snippet: Snippet) {
-    guard case .rendered(let text) = model.renderSnippet(snippet) else { return }
-    if (try? PasteboardClipCopier { _ in nil }.copyText(text, sourceBundleID: nil)) != nil {
+    let result = model.renderSnippet(snippet)
+    guard case .rendered(let text) = result else {
+      if let message = LibraryModel.renderFailureMessage(for: result) {
+        model.reportDeliveryError(message)
+      }
+      return
+    }
+    do {
+      try PasteboardClipCopier { _ in nil }.copyText(text, sourceBundleID: nil)
+      model.clearDeliveryError()
       Task { await model.recordSnippetUse(id: snippet.id) }
+    } catch {
+      model.reportDeliveryError("Unable to copy the selected snippet")
     }
   }
 }
