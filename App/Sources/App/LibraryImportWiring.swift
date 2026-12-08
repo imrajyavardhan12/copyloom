@@ -113,6 +113,7 @@ nonisolated enum LibraryImportWiring {
       collectionsAdded: result.library.collectionsAdded,
       queriesAdded: result.library.queriesAdded,
       queriesSkipped: result.library.queriesSkippedVersion,
+      snippetsAdded: result.library.snippetsAdded,
       retentionAtRisk: result.retentionAtRisk,
       unlistedFiles: result.unlistedFiles,
       retentionDays: retentionDays)

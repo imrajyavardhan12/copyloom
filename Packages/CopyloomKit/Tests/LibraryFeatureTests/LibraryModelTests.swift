@@ -961,6 +961,33 @@ struct LibraryModelTests {
     #expect(await repo.snippetUsedIDs().isEmpty)
   }
 
+  @Test("confirming an import while viewing Snippets refreshes the snippet list")
+  func confirmImportRefreshesSnippetsWhenActive() async {
+    let repo = LibraryRepositorySpy(results: [])
+    let plan = LibraryImportSummary(
+      clipsInArchive: 0, clipsAdded: 0, clipsAlreadyPresent: 0, imagesQueuedForOCR: 0,
+      rejectedByPrivacy: 0, rejectedInvalid: 0, collectionsAdded: 0, queriesAdded: 0,
+      queriesSkipped: 0, snippetsAdded: 1, retentionAtRisk: 0, unlistedFiles: 0)
+    let model = LibraryModel(
+      repository: repo,
+      libraryImportPlanner: { _, _ in plan },
+      libraryImporter: { _, _ in
+        _ = try await repo.createSnippet(
+          title: "Imported", keyword: ";imp", body: "Hello {{date}}", isCode: false, at: .now)
+        return plan
+      }
+    )
+    await model.selectSnippets()
+    #expect(model.filteredSnippets.isEmpty)
+
+    let folder = URL(fileURLWithPath: "/tmp/archive")
+    await model.prepareImport(from: folder)
+    await model.confirmImport()
+
+    #expect(model.isShowingSnippets)
+    #expect(model.filteredSnippets.map(\.title) == ["Imported"])
+  }
+
   @Test(
     "Return right after typing delivers the typed query's result, never the old selection",
     arguments: [ClipDeliveryMode.primary, .copyOnly])

@@ -25,9 +25,9 @@ enum LibraryExportFlow {
     alert.alertStyle = .informational
     alert.messageText = "Export Library?"
     alert.informativeText = """
-      Copyloom will save your clips, images, collections and tags to a new folder you choose.
+      Copyloom will save your clips, images, snippets, collections and tags to a new folder you choose.
 
-      The export is not encrypted. Anyone who can open that folder can read your clips. Clips that look sensitive, and images whose text was withheld, are left out.
+      The export is not encrypted. Anyone who can open that folder can read your clips and snippets. Items that look sensitive, and images whose text was withheld, are left out.
       """
     alert.addButton(withTitle: "Choose Folder…")
     alert.addButton(withTitle: "Cancel")
@@ -89,7 +89,13 @@ enum LibraryExportFlow {
   }
 
   private static func describe(_ summary: LibraryExportSummary, name: String) -> String {
-    var lines = ["Saved \(summary.clips) clips (\(summary.attachments) images) to “\(name)”."]
+    let snippetsNote =
+      summary.snippets > 0
+      ? " and \(summary.snippets) \(summary.snippets == 1 ? "snippet" : "snippets")"
+      : ""
+    var lines = [
+      "Saved \(summary.clips) clips (\(summary.attachments) images)\(snippetsNote) to “\(name)”."
+    ]
     if summary.skippedTotal > 0 {
       var skipped: [String] = []
       if summary.skippedSensitive > 0 {

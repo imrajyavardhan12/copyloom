@@ -144,12 +144,15 @@ enum LibraryImportFlow {
 
   private static func extras(_ summary: LibraryImportSummary) -> [String] {
     var parts: [String] = []
+    if summary.snippetsAdded > 0 { parts.append(plural(summary.snippetsAdded, "snippet")) }
     if summary.collectionsAdded > 0 {
       parts.append(plural(summary.collectionsAdded, "collection"))
     }
     if summary.queriesAdded > 0 { parts.append(plural(summary.queriesAdded, "Smart Collection")) }
     var lines: [String] = []
-    if !parts.isEmpty { lines.append("Also adds " + parts.joined(separator: " and ") + ".") }
+    if !parts.isEmpty {
+      lines.append("Also adds " + parts.formatted(.list(type: .and)) + ".")
+    }
     if summary.queriesSkipped > 0 {
       lines.append(
         "\(plural(summary.queriesSkipped, "Smart Collection")) saved by a different version of the search syntax will be skipped."

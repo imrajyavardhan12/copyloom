@@ -138,6 +138,7 @@ final class AppModel {
             let manifest = try await archiveExporter.export(to: destination)
             return LibraryExportSummary(
               clips: manifest.counts.clips, attachments: manifest.counts.attachments,
+              snippets: manifest.counts.snippets,
               skippedSensitive: manifest.skipped.sensitive,
               skippedQuarantinedImages: manifest.skipped.quarantinedImage,
               skippedMissingAttachments: manifest.skipped.missingAttachment)

@@ -80,16 +80,18 @@ public enum LibraryTarget: Hashable, Sendable {
 public struct LibraryExportSummary: Equatable, Sendable {
   public let clips: Int
   public let attachments: Int
+  public let snippets: Int
   public let skippedSensitive: Int
   public let skippedQuarantinedImages: Int
   public let skippedMissingAttachments: Int
 
   public init(
-    clips: Int, attachments: Int, skippedSensitive: Int, skippedQuarantinedImages: Int,
-    skippedMissingAttachments: Int
+    clips: Int, attachments: Int, snippets: Int = 0, skippedSensitive: Int,
+    skippedQuarantinedImages: Int, skippedMissingAttachments: Int
   ) {
     self.clips = clips
     self.attachments = attachments
+    self.snippets = snippets
     self.skippedSensitive = skippedSensitive
     self.skippedQuarantinedImages = skippedQuarantinedImages
     self.skippedMissingAttachments = skippedMissingAttachments
@@ -130,6 +132,7 @@ public struct LibraryImportSummary: Equatable, Sendable {
   public let collectionsAdded: Int
   public let queriesAdded: Int
   public let queriesSkipped: Int
+  public let snippetsAdded: Int
   /// Imported clips that the next retention cleanup would delete.
   public let retentionAtRisk: Int
   public let unlistedFiles: Int
@@ -139,7 +142,7 @@ public struct LibraryImportSummary: Equatable, Sendable {
   public init(
     clipsInArchive: Int, clipsAdded: Int, clipsAlreadyPresent: Int, imagesQueuedForOCR: Int,
     rejectedByPrivacy: Int, rejectedInvalid: Int, collectionsAdded: Int, queriesAdded: Int,
-    queriesSkipped: Int, retentionAtRisk: Int, unlistedFiles: Int,
+    queriesSkipped: Int, snippetsAdded: Int = 0, retentionAtRisk: Int, unlistedFiles: Int,
     retentionDays: Int? = nil
   ) {
     self.retentionDays = retentionDays
@@ -152,6 +155,7 @@ public struct LibraryImportSummary: Equatable, Sendable {
     self.collectionsAdded = collectionsAdded
     self.queriesAdded = queriesAdded
     self.queriesSkipped = queriesSkipped
+    self.snippetsAdded = snippetsAdded
     self.retentionAtRisk = retentionAtRisk
     self.unlistedFiles = unlistedFiles
   }
@@ -1390,7 +1394,9 @@ public final class LibraryModel {
     importTask = nil
     importProgress = nil
     // Whatever was imported, even by a cancelled run, is already in the store.
-    if !isShowingSnippets {
+    if isShowingSnippets {
+      await refreshSnippets()
+    } else {
       await refresh()
     }
     await refreshCollections()
