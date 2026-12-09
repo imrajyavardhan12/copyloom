@@ -224,4 +224,10 @@ text runs after fixing autoreleased scan-buffer retention. Re-import adds
 nothing and logical archive files remain identical. See
 [the full benchmark evidence](validation/m3-archive-benchmarks.md) for the
 fixture, environment, memory regression and separate real-Vision profile.
-Owner sandbox/Finder click-through evidence remains pending.
+Signed sandboxed Release click-through verified (2026-12-09, commit `37b6e45`,
+`~/Applications/Copyloom.app`, `com.apple.security.app-sandbox` +
+`com.apple.security.files.user-selected.read-write`): Export Library… saved
+141 clips (3 images, 1 collection, `schemaVersion: 7`, `counts.snippets: 0`)
+via Powerbox `NSOpenPanel`; Import Library… on that exported archive planned
+0 new clips / 141 already present and applied 0 clips / 141 already present
+(idempotent).

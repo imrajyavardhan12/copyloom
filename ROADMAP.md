@@ -69,17 +69,17 @@ Implemented and signed off in `docs/acceptance/m2-vertical-slice.md`: explicit o
 
 **Milestone acceptance:** all 17 checks versioned in [`docs/acceptance/m2-vertical-slice.md`](docs/acceptance/m2-vertical-slice.md) pass; any non-automated permission/focus checks have recorded manual evidence.
 
-## M3 — Library, OCR and developer workflows (in progress)
+## M3 — Library, OCR and developer workflows (complete 2026-12-09)
 
 Slice order and decisions: [ADR 0005](docs/decisions/0005-library.md).
 
 - [x] Library: History, Favorites, Pinned, Images, Links, Files, Code and Colors (slices 1–2)
 - [x] compact list and visual-card densities; collection drag/drop (slices 1, 3)
-- [x] background Vision OCR with searchable output and privacy-safe quarantine policy (slice 4; owner live evidence pending, see [`docs/validation/m3-ocr.md`](docs/validation/m3-ocr.md))
+- [x] background Vision OCR with searchable output and privacy-safe quarantine policy (slice 4; live signed-Release evidence recorded in [`docs/validation/m3-ocr.md`](docs/validation/m3-ocr.md))
 - [x] collections, tags and saved-query Smart Collections (slice 3)
 - [x] transform protocol/registry and initial JSON/text/URL/Base64/color actions (slice 5; file-path actions deferred, nothing in M3 produces a use case for them yet)
 - [x] code preview: zero-dependency linear-time syntax tinting behind `CodeHighlighter` protocol (see [ADR 0006](docs/decisions/0006-syntax-highlighting.md) option D)
-- [x] import/export archive v1 with manifest and integrity verification (slice 6; design accepted in [`docs/archive-format.md`](docs/archive-format.md). 6a format core, 6b export and 6c import done; [100k scale measured](docs/validation/m3-archive-benchmarks.md); owner click-through evidence pending)
+- [x] import/export archive v1 with manifest and integrity verification (slice 6; design accepted in [`docs/archive-format.md`](docs/archive-format.md). 6a format core, 6b export, 6c import, backwards-compatible M4 Snippets support, [100k scale measured](docs/validation/m3-archive-benchmarks.md), and signed sandboxed Release click-through verified)
 
 **Not included:** semantic search, sync, Vault, MCP, text expansion.
 
